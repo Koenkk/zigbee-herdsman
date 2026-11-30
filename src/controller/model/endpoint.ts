@@ -948,13 +948,17 @@ export class Endpoint extends ZigbeeEntity {
 
         await this.zclCommand(cluster, "configReport", payload, optionsWithDefaults, items, true);
 
+        // `null` is used to force a non-manufacturer-specific frame, store it like the default `undefined`
+        // (also for entries saved before this normalization) so both match the same configured reporting.
+        const manufacturerCode = optionsWithDefaults.manufacturerCode ?? undefined;
+
         for (const e of payload) {
             this._configuredReportings = this._configuredReportings.filter(
                 (c) =>
                     !(
                         c.attrId === e.attrId &&
                         c.cluster === cluster.ID &&
-                        (!("manufacturerCode" in c) || c.manufacturerCode === optionsWithDefaults.manufacturerCode)
+                        (!("manufacturerCode" in c) || (c.manufacturerCode ?? undefined) === manufacturerCode)
                     ),
             );
         }
@@ -968,7 +972,7 @@ export class Endpoint extends ZigbeeEntity {
                     maxRepIntval: entry.maxRepIntval as number,
                     // expects items[].attribute to always point to a number DataType
                     repChange: entry.repChange as number,
-                    manufacturerCode: optionsWithDefaults.manufacturerCode,
+                    manufacturerCode,
                 });
             }
         }
