@@ -5,7 +5,6 @@ import {AsyncMutex} from "../../../utils/async-mutex";
 import {logger} from "../../../utils/logger";
 import * as ZSpec from "../../../zspec";
 import type {Eui64, ExtendedPanId, NodeId, PanId} from "../../../zspec/tstypes";
-import * as Zcl from "../../../zspec/zcl";
 import {Clusters} from "../../../zspec/zcl/definition/cluster";
 import * as Zdo from "../../../zspec/zdo";
 import type {AdapterTransport} from "../../transport";
@@ -192,6 +191,8 @@ export interface EmberEzspEventMap {
     zdoResponse: [apsFrame: EmberApsFrame, sender: NodeId, messageContents: Buffer];
     /** ezspIncomingMessageHandler */
     incomingMessage: [type: EmberIncomingMessageType, apsFrame: EmberApsFrame, lastHopLqi: number, sender: NodeId, messageContents: Buffer];
+    /** @see Ezsp.ezspGpepIncomingMessageHandler */
+    greenPowerMessage: [status: EmberGPStatus, lastHopLqi: number, sender: NodeId, messageContents: Buffer];
     /** @see Ezsp.ezspMacFilterMatchMessageHandler */
     touchlinkMessage: [sourcePanId: PanId, sourceAddress: Eui64, groupId: number, lastHopLqi: number, messageContents: Buffer];
     /** @see Ezsp.ezspStackStatusHandler */
@@ -8668,15 +8669,6 @@ export class Ezsp extends EventEmitter<EmberEzspEventMap> {
                 ((bidirectionalInfo & 0x1) << 11);
         }
 
-        const apsFrame: EmberApsFrame = {
-            profileId: ZSpec.GP_PROFILE_ID,
-            clusterId: Zcl.Clusters.greenPower.ID,
-            sourceEndpoint: ZSpec.GP_ENDPOINT,
-            destinationEndpoint: ZSpec.GP_ENDPOINT,
-            options: 0, // not used
-            groupId: ZSpec.GP_GROUP_ID,
-            sequence: 0, // not used
-        };
         // this stuff is already parsed by EmberZNet stack, but Z2M expects the full buffer, so combine it back
         let offset = 0;
         const messageContents = Buffer.alloc(15 + gpdCommandPayload.length);
@@ -8691,7 +8683,7 @@ export class Ezsp extends EventEmitter<EmberEzspEventMap> {
         offset = gpdCommandPayload.copy(messageContents, offset);
 
         // upstream will use COORDINATOR_ADDRESS if GPP not present
-        this.emit("incomingMessage", EmberIncomingMessageType.UNICAST, apsFrame, packetInfo.lastHopLqi, addr.sourceId & 0xffff, messageContents);
+        this.emit("greenPowerMessage", status, packetInfo.lastHopLqi, addr.sourceId & 0xffff, messageContents);
     }
 
     /**

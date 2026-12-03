@@ -253,7 +253,7 @@ export class GreenPower extends EventEmitter<GreenPowerEventMap> {
 
             const hasProxyInfo = (frame.payload.options & 0x4000) !== 0; /* ProxyInfoPresent */
 
-            if (securityLevel === ZigbeeNWKGPSecurityLevel.FullEncr && !isCommissioningNotification && hasProxyInfo) {
+            if (securityLevel === ZigbeeNWKGPSecurityLevel.FullEncr && !isCommissioningNotification && (hasProxyInfo || dataPayload.gpProcessed)) {
                 // already decrypted by proxy A.3.5.2.3; clear FULLENCR bits
                 const data = Buffer.from(dataPayload.data);
                 data.writeUInt16LE(frame.payload.options & ~0xc0, 3);

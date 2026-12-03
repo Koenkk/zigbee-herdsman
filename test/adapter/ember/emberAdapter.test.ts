@@ -16,6 +16,7 @@ import {EMBER_LOW_RAM_CONCENTRATOR, SECURITY_LEVEL_Z3} from "../../../src/adapte
 import {
     EmberApsOption,
     EmberDeviceUpdate,
+    EmberGPStatus,
     EmberIncomingMessageType,
     EmberJoinDecision,
     EmberJoinMethod,
@@ -1676,6 +1677,60 @@ describe("Ember Adapter Layer", () => {
             expect(spyResolveZCL).toHaveBeenCalledWith(payload);
             expect(spyEmit).toHaveBeenCalledWith("zclPayload", payload);
         });
+
+        it.each([
+            [EmberGPStatus.UNPROCESSED, false],
+            [EmberGPStatus.OK, true],
+        ])("Emits ZCL payload on GPDF received by the coordinator with GP status %s", async (status, gpProcessed) => {
+            const spyResolveZCL = vi.spyOn(
+                // @ts-expect-error private
+                adapter.oneWaitress,
+                "resolveZCL",
+            );
+            const spyEmit = vi.spyOn(adapter, "emit");
+            const nwkAddress: NodeId = 0x50c7;
+            const gpdLink: number = 214;
+            const messageContents = Buffer.from("011c00c004c7502f591c0900008c013b", "hex");
+
+            mockEzspEmitter.emit("greenPowerMessage", status, gpdLink, nwkAddress, messageContents);
+            await flushPromises();
+
+            const payload: ZclPayload = {
+                header: Zcl.Header.fromBuffer(messageContents),
+                data: messageContents,
+                clusterID: Zcl.Clusters.greenPower.ID,
+                address: nwkAddress,
+                endpoint: ZSpec.GP_ENDPOINT,
+                linkquality: gpdLink,
+                groupID: ZSpec.GP_GROUP_ID,
+                wasBroadcast: false,
+                destinationEndpoint: ZSpec.GP_ENDPOINT,
+                gpProcessed,
+            };
+
+            expect(spyResolveZCL).toHaveBeenCalledTimes(1);
+            expect(spyResolveZCL).toHaveBeenCalledWith(payload);
+            expect(spyEmit).toHaveBeenCalledWith("zclPayload", payload);
+        });
+
+        it.each([EmberGPStatus.AUTH_FAILURE, EmberGPStatus.DROP_FRAME])(
+            "Drops GPDF received by the coordinator with GP status %s",
+            async (status) => {
+                const spyResolveZCL = vi.spyOn(
+                    // @ts-expect-error private
+                    adapter.oneWaitress,
+                    "resolveZCL",
+                );
+                const spyEmit = vi.spyOn(adapter, "emit");
+                const messageContents = Buffer.from("011c00c004c7502f591c0900008c013b", "hex");
+
+                mockEzspEmitter.emit("greenPowerMessage", status, 214, 0x50c7, messageContents);
+                await flushPromises();
+
+                expect(spyResolveZCL).toHaveBeenCalledTimes(0);
+                expect(spyEmit).toHaveBeenCalledTimes(0);
+            },
+        );
 
         it("Emits device joined on trust center join", async () => {
             const spyEmit = vi.spyOn(adapter, "emit");
