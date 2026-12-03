@@ -303,6 +303,46 @@ describe("GreenPower", () => {
         expect(retFrame.payload.gppGpdLink).toStrictEqual(gppGpdLink);
     });
 
+    it("parses GPD payload of FULLENCR notification forwarded by GPP", async () => {
+        const addr = {applicationId: 0, sourceId: 2777252112, endpoint: 0};
+        const options = 0x54e0;
+        const gpdCommandId = 38;
+        const gpdCommandPayload = Buffer.from([0x3e]);
+        const gppNwkAddr = 24404;
+        const gppGpdLink = 207;
+
+        const gpdHeader = makeHeader(
+            18,
+            Zcl.Clusters.greenPower.commands.notification.ID,
+            0,
+            0,
+            0,
+            0,
+            addr.sourceId,
+            17326,
+            gpdCommandId,
+            gpdCommandPayload.length,
+            options,
+        );
+        const gpdFooter = Buffer.alloc(3);
+        gpdFooter.writeUInt16LE(gppNwkAddr, 0);
+        gpdFooter.writeUInt8(gppGpdLink, 2);
+        const payload = makePayload(addr.sourceId, Buffer.concat([gpdHeader, gpdCommandPayload, gpdFooter]), 138);
+        const frame = Zcl.Frame.fromBuffer(payload.clusterID, payload.header, payload.data, {});
+        const retFrame = await gp.processCommand(payload, frame, Buffer.alloc(16));
+
+        expect(retFrame.payload).toStrictEqual({
+            options: 0x5420,
+            srcID: addr.sourceId,
+            frameCounter: 17326,
+            commandID: gpdCommandId,
+            payloadSize: gpdCommandPayload.length,
+            commandFrame: {raw: gpdCommandPayload},
+            gppNwkAddr,
+            gppGpdLink,
+        });
+    });
+
     it("omits MIC from raw payload", async () => {
         const securityKey = Buffer.from([227, 227, 225, 134, 235, 104, 141, 250, 162, 211, 104, 147, 201, 146, 67, 175]);
         const addr = {applicationId: 0, sourceId: 2777252112, endpoint: 0};
@@ -848,24 +888,58 @@ describe("GreenPower", () => {
 
             expect(JSON.parse(JSON.stringify(retFrame))).toStrictEqual(JSON.parse(JSON.stringify(frame)));
         }
+    });
 
-        clearLogMocks();
+    it("FULLENCR ZT-LP-ZEU2S-WH-MS MOES 2-gang vectors forwarded by GPP", async () => {
+        let joinData: GreenPowerDeviceJoinedPayload | undefined;
 
-        // mock FULLENCR with gpp data
-        {
-            const gpdLink = 222;
-            const sequenceNumber = 73;
-            const gpdSecurityFrameCounter = 2377;
-            const gpdCommandId = 11;
-            const gpdCommandPayload = Buffer.from("", "hex");
-            const commandIdentifier = Zcl.Clusters.greenPower.commands.notification.ID;
-            const gppNwkAddr = 24404;
-            const gppGpdLink = 207;
-            const options = ((0b11 & 0x3) << 6) | 0x4000;
+        gp.on("deviceJoined", (payload) => {
+            joinData = payload;
+        });
+
+        const addr = {applicationId: 0, sourceId: 1496140231, endpoint: 0};
+        const gpdCommissioningPayload = Buffer.from("0289f31adb70a88d71196ee50c03580537767de27ad5331309000037647a62697061304047503030303157", "hex");
+        const commissioningHeader = makeHeader(
+            19,
+            Zcl.Clusters.greenPower.commands.commissioningNotification.ID,
+            addr.applicationId,
+            0,
+            0,
+            0,
+            addr.sourceId,
+            4294967295,
+            0xe0,
+            gpdCommissioningPayload.length,
+        );
+        const commissioningPayload = makePayload(addr.sourceId, Buffer.concat([commissioningHeader, gpdCommissioningPayload]), 214);
+
+        await gp.processCommand(
+            commissioningPayload,
+            Zcl.Frame.fromBuffer(commissioningPayload.clusterID, commissioningPayload.header, commissioningPayload.data, {}),
+            undefined,
+        );
+        await vi.waitUntil(() => joinData !== undefined);
+
+        expect(getSentPairingOptions()).toMatchObject({addSink: true, communicationMode: 0b10, securityLevel: 0b11, securityKeyType: 0b100});
+
+        const options = 0x54e0;
+        const gppNwkAddr = 24404;
+        const gppGpdLink = 207;
+        const presses = [
+            {sequenceNumber: 28, gpdSecurityFrameCounter: 2332, gpdCommandId: 0x20},
+            {sequenceNumber: 37, gpdSecurityFrameCounter: 2341, gpdCommandId: 0x21},
+            {sequenceNumber: 46, gpdSecurityFrameCounter: 2350, gpdCommandId: 0x20},
+            {sequenceNumber: 55, gpdSecurityFrameCounter: 2359, gpdCommandId: 0x20},
+            {sequenceNumber: 64, gpdSecurityFrameCounter: 2368, gpdCommandId: 0x21},
+            {sequenceNumber: 73, gpdSecurityFrameCounter: 2377, gpdCommandId: 0x21},
+        ];
+
+        for (const {sequenceNumber, gpdSecurityFrameCounter, gpdCommandId} of presses) {
+            clearLogMocks();
 
             const gpdHeader = makeHeader(
                 sequenceNumber,
-                commandIdentifier,
+                Zcl.Clusters.greenPower.commands.notification.ID,
                 0,
                 0,
                 0,
@@ -873,31 +947,31 @@ describe("GreenPower", () => {
                 addr.sourceId,
                 gpdSecurityFrameCounter,
                 gpdCommandId,
-                gpdCommandPayload.length,
+                0,
                 options,
             );
             const gpdFooter = Buffer.alloc(3);
             gpdFooter.writeUInt16LE(gppNwkAddr, 0);
             gpdFooter.writeUInt8(gppGpdLink, 2);
-            const payload = makePayload(addr.sourceId, Buffer.concat([gpdHeader, gpdCommandPayload, gpdFooter]), gpdLink);
+            const payload = makePayload(addr.sourceId, Buffer.concat([gpdHeader, gpdFooter]), 222);
             const frame = Zcl.Frame.fromBuffer(payload.clusterID, payload.header, payload.data, {});
             const retFrame = await gp.processCommand(payload, frame, joinData?.securityKey);
 
+            expect(retFrame.payload).toStrictEqual({
+                options: 0x5420,
+                srcID: addr.sourceId,
+                frameCounter: gpdSecurityFrameCounter,
+                commandID: gpdCommandId,
+                payloadSize: 0,
+                commandFrame: {},
+                gppNwkAddr,
+                gppGpdLink,
+            });
             expect(logDebugSpy).toHaveBeenNthCalledWith(
                 1,
-                "[UNHANDLED_CMD/PASSTHROUGH] command=0x21 srcID=1496140231 gpp=24404 rssi=15 linkQuality=Excellent",
+                `[UNHANDLED_CMD/PASSTHROUGH] command=0x${gpdCommandId.toString(16)} srcID=1496140231 gpp=24404 rssi=15 linkQuality=Excellent`,
                 "zh:controller:greenpower",
             );
-
-            const clonedFrame = Zcl.Frame.fromBuffer(payload.clusterID, payload.header, payload.data, {});
-            clonedFrame.payload.commandID = 0x21;
-            clonedFrame.payload.options = 16384;
-            clonedFrame.payload.commandFrame = {};
-            clonedFrame.payload.gppNwkAddr = gppNwkAddr;
-            clonedFrame.payload.gppGpdLink = gppGpdLink;
-
-            expect(JSON.parse(JSON.stringify(retFrame))).toStrictEqual(JSON.parse(JSON.stringify(clonedFrame)));
-            expect(retFrame.payload.commandFrame).toStrictEqual({});
         }
     });
 

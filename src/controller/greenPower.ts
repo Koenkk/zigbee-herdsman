@@ -251,7 +251,14 @@ export class GreenPower extends EventEmitter<GreenPowerEventMap> {
             const isCommissioningNotification = frame.header.commandIdentifier === COMMISSIONING_NOTIFICATION_COMMAND_ID;
             const securityLevel = isCommissioningNotification ? (frame.payload.options >> 4) & 0x3 : (frame.payload.options >> 6) & 0x3;
 
-            if (
+            const hasProxyInfo = (frame.payload.options & 0x4000) !== 0; /* ProxyInfoPresent */
+
+            if (securityLevel === ZigbeeNWKGPSecurityLevel.FullEncr && !isCommissioningNotification && hasProxyInfo) {
+                // already decrypted by proxy A.3.5.2.3; clear FULLENCR bits
+                const data = Buffer.from(dataPayload.data);
+                data.writeUInt16LE(frame.payload.options & ~0xc0, 3);
+                frame = Zcl.Frame.fromBuffer(dataPayload.clusterID, dataPayload.header, data, {});
+            } else if (
                 securityLevel === ZigbeeNWKGPSecurityLevel.FullEncr &&
                 (!isCommissioningNotification || ((frame.payload.options >> 9) & 0x1) === 1) /* security processing failed */
             ) {
@@ -276,12 +283,6 @@ export class GreenPower extends EventEmitter<GreenPowerEventMap> {
 
                     if (hasMic) {
                         dataEndOffset -= 4;
-                    }
-                } else {
-                    const hasGppData = frame.payload.options & 0x4000;
-
-                    if (hasGppData) {
-                        dataEndOffset -= 3;
                     }
                 }
 
