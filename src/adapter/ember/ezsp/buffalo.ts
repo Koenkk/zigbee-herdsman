@@ -1269,11 +1269,15 @@ export class EzspBuffalo extends Buffalo {
         return {size, data};
     }
 
-    public readEmberTokenInfo(): EmberTokenInfo {
+    /**
+     * EZSP switched to a uint32_t token size from version 18 (EmberZNet 9.0).
+     * @param version EZSP protocol version in use
+     */
+    public readEmberTokenInfo(version: number): EmberTokenInfo {
         const nvm3Key = this.readUInt32();
         const isCnt = this.readUInt8() !== 0;
         const isIdx = this.readUInt8() !== 0;
-        const size = this.readUInt8();
+        const size = version < 0x12 ? this.readUInt8() : this.readUInt32();
         const arraySize = this.readUInt8();
 
         return {
@@ -1285,11 +1289,21 @@ export class EzspBuffalo extends Buffalo {
         };
     }
 
-    public writeEmberTokenInfo(tokenInfo: EmberTokenInfo): void {
+    /**
+     * EZSP switched to a uint32_t token size from version 18 (EmberZNet 9.0).
+     * @param version EZSP protocol version in use
+     */
+    public writeEmberTokenInfo(tokenInfo: EmberTokenInfo, version: number): void {
         this.writeUInt32(tokenInfo.nvm3Key);
         this.writeUInt8(tokenInfo.isCnt ? 1 : 0);
         this.writeUInt8(tokenInfo.isIdx ? 1 : 0);
-        this.writeUInt8(tokenInfo.size);
+
+        if (version < 0x12) {
+            this.writeUInt8(tokenInfo.size);
+        } else {
+            this.writeUInt32(tokenInfo.size);
+        }
+
         this.writeUInt8(tokenInfo.arraySize);
     }
 

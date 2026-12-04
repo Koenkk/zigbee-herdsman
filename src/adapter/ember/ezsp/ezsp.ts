@@ -9010,7 +9010,7 @@ export class Ezsp extends EventEmitter<EmberEzspEventMap> {
         }
 
         const status = this.buffalo.readStatus(this.version);
-        const tokenInfo = this.buffalo.readEmberTokenInfo();
+        const tokenInfo = this.buffalo.readEmberTokenInfo(this.version);
 
         return [status, tokenInfo];
     }
