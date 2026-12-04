@@ -90,4 +90,21 @@ describe("Ember EZSP Buffalo", () => {
         buffalo.setPosition(0);
         expect(buffalo.readStatus(0x0d, false)).toStrictEqual(SLStatus.ZIGBEE_EZSP_ERROR);
     });
+
+    it("Reads & writes token info with the size type of the EZSP version", () => {
+        const tokenInfo = {nvm3Key: 0x0001e12a, isCnt: false, isIdx: false, size: 8, arraySize: 1};
+
+        // uint8_t size before v18
+        buffalo.writeEmberTokenInfo(tokenInfo, 0x11);
+        expect(buffalo.getWritten()).toStrictEqual(Buffer.from([0x2a, 0xe1, 0x01, 0x00, 0x00, 0x00, 0x08, 0x01]));
+        buffalo.setPosition(0);
+        expect(buffalo.readEmberTokenInfo(0x11)).toStrictEqual(tokenInfo);
+
+        // uint32_t size from v18 (EmberZNet 9.0)
+        buffalo.setPosition(0);
+        buffalo.writeEmberTokenInfo(tokenInfo, 0x12);
+        expect(buffalo.getWritten()).toStrictEqual(Buffer.from([0x2a, 0xe1, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01]));
+        buffalo.setPosition(0);
+        expect(buffalo.readEmberTokenInfo(0x12)).toStrictEqual(tokenInfo);
+    });
 });

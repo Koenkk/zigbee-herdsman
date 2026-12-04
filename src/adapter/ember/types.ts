@@ -774,7 +774,7 @@ export type EmberTokenInfo = {
     isCnt: boolean;
     /** The token is an indexed token type. */
     isIdx: boolean;
-    /** Size of the object of the token. uint8_t */
+    /** Size of the object of the token. uint8_t, uint32_t from EZSP v18 */
     size: number;
     /** The array size for the token when it is an indexed token. uint8_t */
     arraySize: number;
