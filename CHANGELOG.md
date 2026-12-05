@@ -1,5 +1,21 @@
 # Changelog
 
+## [11.4.0](https://github.com/Koenkk/zigbee-herdsman/compare/v11.3.0...v11.4.0) (2026-12-04)
+
+
+### Features
+
+* Store discovered attributes ([#1928](https://github.com/Koenkk/zigbee-herdsman/issues/1928)) ([d80cda5](https://github.com/Koenkk/zigbee-herdsman/commit/d80cda5017ee63062e9bab9c6798058bdfec24b1))
+
+
+### Bug Fixes
+
+* Ember: Read token info size as uint32_t from EZSP v18 (EmberZNet 9.0) ([#1987](https://github.com/Koenkk/zigbee-herdsman/issues/1987)) ([a38463d](https://github.com/Koenkk/zigbee-herdsman/commit/a38463d378cdde103fae5a3e76a3415719c7fdcc))
+* **ignore:** bump cross-spawn from 7.0.6 to 7.1.2 ([#1977](https://github.com/Koenkk/zigbee-herdsman/issues/1977)) ([425687f](https://github.com/Koenkk/zigbee-herdsman/commit/425687f21785090fb63e14b5ec3ac66301f7121b))
+* **ignore:** bump the minor-patch group with 2 updates ([#1983](https://github.com/Koenkk/zigbee-herdsman/issues/1983)) ([5bfe917](https://github.com/Koenkk/zigbee-herdsman/commit/5bfe9176aa6a36179f1c44bd27295d212481e925))
+* **ignore:** update zigbee-on-host to 0.3.3 ([#1978](https://github.com/Koenkk/zigbee-herdsman/issues/1978)) ([d02a9b9](https://github.com/Koenkk/zigbee-herdsman/commit/d02a9b9061d28e9e6b2fe4569bbc559dbfe3af40))
+* Support for SONOFF Dongle-MP10 with unique productId in auto-discovery ([#1982](https://github.com/Koenkk/zigbee-herdsman/issues/1982)) ([359a9ce](https://github.com/Koenkk/zigbee-herdsman/commit/359a9ced3e7fe12c94b0462059d8637cdcc916a0))
+
 ## [11.3.0](https://github.com/Koenkk/zigbee-herdsman/compare/v11.2.5...v11.3.0) (2026-11-27)
 
 
