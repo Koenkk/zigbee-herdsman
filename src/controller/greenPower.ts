@@ -422,7 +422,11 @@ export class GreenPower extends EventEmitter<GreenPowerEventMap> {
                                     : GPCommunicationMode.LightweightUnicast,
                                 gpdFixed,
                                 gpdMacSeqNumCapabilities,
-                                securityLevel: ZigbeeNWKGPSecurityLevel.Full,
+                                // proxies drop GPDFs whose level differs from the pairing security level A.3.5.2.1
+                                securityLevel:
+                                    (frame.payload.commandFrame.extendedOptions & 0x3) === ZigbeeNWKGPSecurityLevel.FullEncr
+                                        ? ZigbeeNWKGPSecurityLevel.FullEncr
+                                        : ZigbeeNWKGPSecurityLevel.Full,
                                 securityKeyType: ZigbeeNWKGPSecurityKeyType.PreconfiguredIndividualGpdKey,
                                 gpdSecurityFrameCounterPresent: true,
                                 gpdSecurityKeyPresent: true,
