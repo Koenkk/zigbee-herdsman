@@ -840,7 +840,7 @@ export class DeconzAdapter extends Adapter {
                 clusterID: resp.clusterId,
                 header,
                 data: resp.asduPayload,
-                address: resp.srcAddr16,
+                address: resp.srcAddr16 === 0xfffe && resp.srcAddr64 ? `0x${resp.srcAddr64}` : resp.srcAddr16,
                 endpoint: resp.srcEndpoint,
                 linkquality: resp.lqi,
                 groupID: groupID,
