@@ -896,6 +896,25 @@ describe("Ember Adapter Layer", () => {
         await expect(result).rejects.toThrow(`Failed to start EZSP layer with status=${EzspStatus[EzspStatus.HOST_FATAL_ERROR]}.`);
     });
 
+    it("Fails to start when NCP needs reset & init during startup", async () => {
+        // https://github.com/Koenkk/zigbee2mqtt/issues/33937
+        adapter = new EmberAdapter(DEFAULT_NETWORK_OPTIONS, DEFAULT_SERIAL_PORT_OPTIONS, backupPath, DEFAULT_ADAPTER_OPTIONS);
+        const spyEmit = vi.spyOn(adapter, "emit");
+
+        mockEzspSetConfigurationValue.mockImplementationOnce(async () => {
+            // transient error during init, start otherwise succeeds
+            mockEzspEmitter.emit("ncpNeedsResetAndInit", EzspStatus.ASH_ERROR_TIMEOUTS);
+
+            return await Promise.resolve(SLStatus.OK);
+        });
+
+        const result = defuseRejection(adapter.start());
+
+        await vi.advanceTimersByTimeAsync(5000);
+        await expect(result).rejects.toThrow(`Adapter needs reset & init after startup (status=${EzspStatus[EzspStatus.ASH_ERROR_TIMEOUTS]}).`);
+        expect(spyEmit).toHaveBeenCalledWith("disconnected");
+    });
+
     it.each([
         [
             "if NCP has improper stack type",
@@ -2075,6 +2094,19 @@ describe("Ember Adapter Layer", () => {
 
             expect(spyEmit).toHaveBeenCalledTimes(1);
             expect(spyEmit).toHaveBeenCalledWith("disconnected");
+        });
+
+        it("Emits adapter disconnected only once when NCP needs reset & init repeatedly", async () => {
+            const spyEmit = vi.spyOn(adapter, "emit");
+
+            mockEzspEmitter.emit("ncpNeedsResetAndInit", EzspStatus.ASH_ERROR_TIMEOUTS);
+            mockEzspEmitter.emit("ncpNeedsResetAndInit", EzspStatus.NOT_CONNECTED);
+            mockEzspEmitter.emit("ncpNeedsResetAndInit", EzspStatus.NOT_CONNECTED);
+            await flushPromises();
+
+            expect(spyEmit).toHaveBeenCalledTimes(1);
+            expect(spyEmit).toHaveBeenCalledWith("disconnected");
+            expect(loggerSpies.error).toHaveBeenCalledWith("Adapter needs reset & init (status=ASH_ERROR_TIMEOUTS). Disconnecting.", "zh:ember");
         });
 
         it("Emits adapter disconnected when NCP needs reset & init but queue is too high", async () => {
