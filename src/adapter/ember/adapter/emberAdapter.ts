@@ -645,7 +645,10 @@ export class EmberAdapter extends Adapter {
                     this.emit("deviceJoined", payload);
                 }
             } else {
-                logger.warning(`[TRUST CENTER] Device ${newNodeId}:${newNodeEui64} was denied joining via ${parentOfNewNodeId}.`, NS);
+                logger.warning(
+                    `[TRUST CENTER] Device ${newNodeId}:${newNodeEui64} was denied joining via ${parentOfNewNodeId} (${EmberDeviceUpdate[status]}).`,
+                    NS,
+                );
             }
         }
     }
