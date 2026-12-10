@@ -134,8 +134,8 @@ importers:
         specifier: ^1.0.2
         version: 1.0.2
       zigbee-on-host:
-        specifier: ^0.3.3
-        version: 0.3.3
+        specifier: ^0.3.4
+        version: 0.3.4
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.6.10
@@ -1263,8 +1263,8 @@ packages:
     resolution: {integrity: sha512-si7QWI6zUMq56bESFvagtmzMdGOtoxfR+Sez11Mobfc7tm+VkUckk9bW2UeffTGVUbOksxmSw0AA2gs8g71NCQ==}
     engines: {node: '>=12'}
 
-  zigbee-on-host@0.3.3:
-    resolution: {integrity: sha512-13CiQQ2iBwsB3MCGsBOQiWY3EwYiiQ1EM49eay0VnPxD9QJ+XRllUNtsMYUfTX47tICRS/GrhMk054yDLf8EpQ==}
+  zigbee-on-host@0.3.4:
+    resolution: {integrity: sha512-TLE8LsnBCrh6Rjzt8qRv5OLxBCqunIa7nNVyQNVkkQbAPMcy5CQj9LsINuffYka2q8T0C3ownAOwh7V9yxQ4aA==}
     engines: {node: '>=22.12.0'}
 
 snapshots:
@@ -2188,4 +2188,4 @@ snapshots:
       string-width: 5.1.2
       strip-ansi: 7.2.0
 
-  zigbee-on-host@0.3.3: {}
+  zigbee-on-host@0.3.4: {}
