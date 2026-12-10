@@ -383,6 +383,15 @@ function parseApsDataIndicationResponse(inview: DataView): ReceivedDataResponse 
 
         const asduPayload = Buffer.from(asdu);
 
+        let zdo: ReceivedDataResponse["zdo"];
+        if (profileId === Zdo.ZDO_PROFILE_ID && (clusterId >= 0x8000 || clusterId === Zdo.ClusterId.END_DEVICE_ANNOUNCE)) {
+            try {
+                zdo = Zdo.Buffalo.readResponse(true, clusterId, asduPayload);
+            } catch (error) {
+                logger.debug(`Failed to parse ZDO response for cluster 0x${clusterId.toString(16)}: ${error}`, NS);
+            }
+        }
+
         const response: ReceivedDataResponse = {
             commandId,
             seqNr,
@@ -404,10 +413,7 @@ function parseApsDataIndicationResponse(inview: DataView): ReceivedDataResponse 
             asduPayload,
             lqi,
             rssi,
-            zdo:
-                profileId === Zdo.ZDO_PROFILE_ID && (clusterId >= 0x8000 || clusterId === Zdo.ClusterId.END_DEVICE_ANNOUNCE)
-                    ? Zdo.Buffalo.readResponse(true, clusterId, asduPayload)
-                    : undefined,
+            zdo,
         };
 
         frameParserEvents.emit("receivedDataPayload", response);

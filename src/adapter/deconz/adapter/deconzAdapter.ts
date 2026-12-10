@@ -462,11 +462,7 @@ export class DeconzAdapter extends Adapter {
             try {
                 const data = await indication;
 
-                // TODO(mpi): This is nuts. Need to make sure that srcAddr16 is always valid.
-                let addr: string | number;
-                if (data.srcAddr16 !== undefined) addr = data.srcAddr16;
-                else if (data.srcAddr64 !== undefined) addr = `0x${data.srcAddr64}`;
-                else throw new Error("Unexpected waitForData() didn't contain valid address");
+                const addr = this.resolveSourceAddress(data);
 
                 const groupId = 0;
                 const wasBroadCast = false;
@@ -840,7 +836,7 @@ export class DeconzAdapter extends Adapter {
                 clusterID: resp.clusterId,
                 header,
                 data: resp.asduPayload,
-                address: resp.srcAddr16 === 0xfffe && resp.srcAddr64 ? `0x${resp.srcAddr64}` : resp.srcAddr16,
+                address: this.resolveSourceAddress(resp),
                 endpoint: resp.srcEndpoint,
                 linkquality: resp.lqi,
                 groupID: groupID,
@@ -854,6 +850,10 @@ export class DeconzAdapter extends Adapter {
 
             this.emit("zclPayload", payload);
         }
+    }
+
+    private resolveSourceAddress(data: ReceivedDataResponse): string | number {
+        return data.srcAddrMode === ApsAddressMode.Ieee && data.srcAddr64 !== undefined ? `0x${data.srcAddr64}` : data.srcAddr16;
     }
 
     private nextTransactionID(): number {

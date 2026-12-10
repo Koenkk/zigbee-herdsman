@@ -115,4 +115,30 @@ describe("deconz frameParser", () => {
             frameParserEvents.off("receivedDataPayload", onPayload);
         }
     });
+
+    it("emits indication with undefined zdo when readResponse throws on malformed ZDO response", () => {
+        const received: ReceivedDataResponse[] = [];
+        const onPayload = (payload: ReceivedDataResponse) => received.push(payload);
+        frameParserEvents.on("receivedDataPayload", onPayload);
+        try {
+            // Truncated NODE_DESCRIPTOR_RESPONSE (0x8002) payload
+            const asdu = new Uint8Array([0x58]);
+            const frame = buildApsDataIndicationFrame({
+                seqNr: 88,
+                srcAddrMode: ApsAddressMode.Nwk,
+                srcAddr16: 0xebd6,
+                profileId: Zdo.ZDO_PROFILE_ID,
+                clusterId: Zdo.ClusterId.NODE_DESCRIPTOR_RESPONSE,
+                asdu,
+            });
+
+            processFrame(frame);
+
+            expect(received).toHaveLength(1);
+            expect(received[0].clusterId).toBe(Zdo.ClusterId.NODE_DESCRIPTOR_RESPONSE);
+            expect(received[0].zdo).toBeUndefined();
+        } finally {
+            frameParserEvents.off("receivedDataPayload", onPayload);
+        }
+    });
 });
