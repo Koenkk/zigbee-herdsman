@@ -361,6 +361,14 @@ const mocksClear = [
 ];
 const deepClone = (obj: object | undefined) => JSON.parse(JSON.stringify(obj));
 
+const getSentPairingOptions = (): ReturnType<typeof GreenPower.decodePairingOptions> => {
+    const pairings = mocksendZclFrameToAll.mock.calls.map((call) => call[1] as Zcl.Frame).filter((frame) => frame.command.name === "pairing");
+
+    expect(pairings).toHaveLength(1);
+
+    return GreenPower.decodePairingOptions(pairings[0].payload.options);
+};
+
 const equalsPartial = (objA: object, objB: object) => {
     for (const [key, value] of Object.entries(objB)) {
         if (!equals(objA[key as keyof typeof objA], value)) {
@@ -7987,10 +7995,7 @@ describe("Controller", () => {
         });
 
         expect(mockLogger.error).toHaveBeenCalledTimes(0);
-        expect(mockLogger.debug).toHaveBeenCalledWith(
-            "[PAIRING] srcID=22410362 gpp=28566 options=58696 (addSink=true commMode=2)",
-            "zh:controller:greenpower",
-        );
+        expect(getSentPairingOptions()).toMatchObject({addSink: true, communicationMode: 0b10, securityLevel: 0b10, securityKeyType: 0b100});
         expect(mockLogger.info).toHaveBeenCalledWith(
             "[COMMISSIONING] srcID=22410362 gpp=28566 rssi=23 linkQuality=Excellent",
             "zh:controller:greenpower",
@@ -8158,10 +8163,7 @@ describe("Controller", () => {
         expect(frame.payload.commandFrame.genericSwitchConfig).toStrictEqual(5);
         expect(frame.payload.commandFrame.currentContactStatus).toStrictEqual(2);
         expect(mockLogger.error).toHaveBeenCalledTimes(0);
-        expect(mockLogger.debug).toHaveBeenCalledWith(
-            "[PAIRING] srcID=22369751 gpp=57129 options=58696 (addSink=true commMode=2)",
-            "zh:controller:greenpower",
-        );
+        expect(getSentPairingOptions()).toMatchObject({addSink: true, communicationMode: 0b10, securityLevel: 0b10, securityKeyType: 0b100});
         expect(mockLogger.info).toHaveBeenCalledWith(
             "[COMMISSIONING] srcID=22369751 gpp=57129 rssi=34 linkQuality=Excellent",
             "zh:controller:greenpower",
