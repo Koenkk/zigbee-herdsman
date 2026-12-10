@@ -236,6 +236,12 @@ export class EmberAdapter extends Adapter {
     private readonly oneWaitress: EmberOneWaitress;
     /** Periodically retrieve counters then clear them. */
     private watchdogCountersHandle?: NodeJS.Timeout;
+    /**
+     * Set once the EZSP layer reported that the NCP needs a reset & init.
+     * Ensures `disconnected` is emitted only once, and lets `start` fail if this happens during startup
+     * (when nothing is listening to `disconnected` yet).
+     */
+    private ncpNeedsResetAndInitStatus?: EzspStatus;
 
     /** Sequence number used for ZDO requests. static uint8_t  */
     private zdoRequestSequence: number;
@@ -287,7 +293,8 @@ export class EmberAdapter extends Adapter {
         this.ezsp.on("stackStatus", this.onStackStatus.bind(this));
         this.ezsp.on("trustCenterJoin", this.onTrustCenterJoin.bind(this));
         this.ezsp.on("messageSent", this.onMessageSent.bind(this));
-        this.ezsp.once("ncpNeedsResetAndInit", this.onNcpNeedsResetAndInit.bind(this));
+        // not `once`: if triggered during `start`, it must still be handled on later occurrences
+        this.ezsp.on("ncpNeedsResetAndInit", this.onNcpNeedsResetAndInit.bind(this));
     }
 
     private loadStackConfig(): StackConfig {
@@ -1308,7 +1315,15 @@ export class EmberAdapter extends Adapter {
      * Received when EZSP layer alerts of a problem that needs the NCP to be reset.
      * @param status
      */
-    private onNcpNeedsResetAndInit(_status: EzspStatus): void {
+    private onNcpNeedsResetAndInit(status: EzspStatus): void {
+        if (this.ncpNeedsResetAndInitStatus !== undefined) {
+            // already handled
+            return;
+        }
+
+        this.ncpNeedsResetAndInitStatus = status;
+
+        logger.error(`Adapter needs reset & init (status=${EzspStatus[status]}). Disconnecting.`, NS);
         this.emit("disconnected");
     }
 
@@ -1556,6 +1571,12 @@ export class EmberAdapter extends Adapter {
     public async start(): Promise<TsType.StartResult> {
         logger.info("======== Ember Adapter Starting ========", NS);
         const result = await this.initEzsp();
+
+        // `disconnected` emitted during startup is not received by the controller (registered after `start`),
+        // the adapter would otherwise be left running in a disconnected state
+        if (this.ncpNeedsResetAndInitStatus !== undefined) {
+            throw new Error(`Adapter needs reset & init after startup (status=${EzspStatus[this.ncpNeedsResetAndInitStatus]}).`);
+        }
 
         return result;
     }
