@@ -1,5 +1,14 @@
 # Changelog
 
+## [11.4.1](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.0...v11.4.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **ignore:** bump @biomejs/biome from 2.6.9 to 2.6.10 in the minor-patch group ([#1989](https://github.com/Koenkk/zigbee-herdsman/issues/1989)) ([9ed6509](https://github.com/Koenkk/zigbee-herdsman/commit/9ed650936d1229f14932b603b5c6581d7e86901a))
+* **ignore:** bump zigbee-on-host from 0.3.3 to 0.3.4 in the minor-patch group ([#1997](https://github.com/Koenkk/zigbee-herdsman/issues/1997)) ([be294ab](https://github.com/Koenkk/zigbee-herdsman/commit/be294abe81317d2b352de7a85c843c25bb7fb740))
+* Restore node &gt;26.2 support in package.json ([#1988](https://github.com/Koenkk/zigbee-herdsman/issues/1988)) ([ed5e3bd](https://github.com/Koenkk/zigbee-herdsman/commit/ed5e3bd9cb5e981dcfbb7a3772736e884e0e6bd0))
+
 ## [11.4.0](https://github.com/Koenkk/zigbee-herdsman/compare/v11.3.0...v11.4.0) (2026-12-04)
 
 
