@@ -3,6 +3,7 @@ import debounce from "debounce";
 import type * as Models from "../../../models";
 import {Queue, Waitress, wait} from "../../../utils";
 import {logger} from "../../../utils/logger";
+import {MetricType, metrics} from "../../../utils/metrics";
 import * as ZSpec from "../../../zspec";
 import type {BroadcastAddress} from "../../../zspec/enums";
 import type {Eui64} from "../../../zspec/tstypes";
@@ -244,6 +245,7 @@ export class ZStackAdapter extends Adapter {
 
     private async discoverRoute(networkAddress: number, waitSettled = true): Promise<void> {
         logger.debug(`Discovering route to ${networkAddress}`, NS);
+        metrics.emit("metric", {type: MetricType.AdapterRouteDiscovery, adapterType: "zstack", networkAddress});
         const payload = {dstAddr: networkAddress, options: 0, radius: Constants.AF.DEFAULT_RADIUS};
         await this.znp.request(Subsystem.ZDO, "extRouteDisc", payload);
 
@@ -301,21 +303,7 @@ export class ZStackAdapter extends Adapter {
         return buf;
     }
 
-    public async sendZdo(
-        ieeeAddress: string,
-        networkAddress: number,
-        clusterId: Zdo.ClusterId,
-        payload: Buffer,
-        disableResponse: true,
-    ): Promise<void>;
-    public async sendZdo<K extends keyof ZdoTypes.RequestToResponseMap>(
-        ieeeAddress: string,
-        networkAddress: number,
-        clusterId: K,
-        payload: Buffer,
-        disableResponse: false,
-    ): Promise<ZdoTypes.RequestToResponseMap[K]>;
-    public async sendZdo<K extends keyof ZdoTypes.RequestToResponseMap>(
+    protected async sendZdoImpl<K extends keyof ZdoTypes.RequestToResponseMap>(
         ieeeAddress: string,
         networkAddress: number,
         clusterId: K,
@@ -449,7 +437,7 @@ export class ZStackAdapter extends Adapter {
         return skipQueue ? await func() : await this.queue.execute(func, networkAddress);
     }
 
-    public async sendZclFrameToEndpoint(
+    protected async sendZclFrameToEndpointImpl(
         ieeeAddr: string,
         networkAddress: number,
         endpoint: number,
@@ -504,6 +492,10 @@ export class ZStackAdapter extends Adapter {
                 `(${responseAttempt},${dataRequestAttempt},${this.queue.count()})`,
             NS,
         );
+        // Only on the first attempt: retries re-enter here and would count the same send again.
+        if (responseAttempt === 0 && dataRequestAttempt === 0) {
+            metrics.emit("metric", {type: MetricType.AdapterSendQueueLength, adapterType: "zstack", length: this.queue.count()});
+        }
         let response = null;
         const command = zclFrame.command;
         if (command.response !== undefined && disableResponse === false) {
@@ -539,6 +531,13 @@ export class ZStackAdapter extends Adapter {
             zclFrame.toBuffer(),
             timeout,
         );
+
+        metrics.emit("metric", {
+            type: MetricType.AdapterDataConfirm,
+            adapterType: "zstack",
+            ieeeAddr,
+            status: dataConfirmResult === DataConfirmTimeout ? "TIMEOUT" : (ZnpCommandStatus[dataConfirmResult] ?? String(dataConfirmResult)),
+        });
 
         if (dataConfirmResult !== ZnpCommandStatus.SUCCESS) {
             // In case dataConfirm timesout (= null) or gives an error, try to recover
@@ -583,6 +582,13 @@ export class ZStackAdapter extends Adapter {
                  * MAC_NO_RESOURCES: Operation could not be completed because no memory resources are available,
                  * wait some time and retry.
                  */
+                metrics.emit("metric", {
+                    type: MetricType.AdapterRetry,
+                    adapterType: "zstack",
+                    ieeeAddr,
+                    /* v8 ignore next */
+                    reason: ZnpCommandStatus[dataConfirmResult] ?? String(dataConfirmResult),
+                });
                 await wait(2000);
                 return await this.sendZclFrameToEndpointInternal(
                     ieeeAddr,
@@ -664,6 +670,13 @@ export class ZStackAdapter extends Adapter {
                 await wait(2000);
             }
 
+            /* v8 ignore next 6 */
+            metrics.emit("metric", {
+                type: MetricType.AdapterRetry,
+                adapterType: "zstack",
+                ieeeAddr,
+                reason: ZnpCommandStatus[dataConfirmResult] ?? String(dataConfirmResult),
+            });
             return await this.sendZclFrameToEndpointInternal(
                 ieeeAddr,
                 networkAddress,
@@ -715,6 +728,7 @@ export class ZStackAdapter extends Adapter {
                         });
                     }
                     // No response could be of invalid route, e.g. when message is send to wrong parent of end device.
+                    metrics.emit("metric", {type: MetricType.AdapterRetry, adapterType: "zstack", ieeeAddr, reason: "no_response"});
                     await this.discoverRoute(networkAddress);
                     return await this.sendZclFrameToEndpointInternal(
                         ieeeAddr,
@@ -739,7 +753,7 @@ export class ZStackAdapter extends Adapter {
         }
     }
 
-    public async sendZclFrameToGroup(groupID: number, zclFrame: Zcl.Frame, sourceEndpoint?: number, profileId?: number): Promise<void> {
+    protected async sendZclFrameToGroupImpl(groupID: number, zclFrame: Zcl.Frame, sourceEndpoint?: number, profileId?: number): Promise<void> {
         const srcEndpoint = this.selectSourceEndpoint(sourceEndpoint, profileId);
 
         return await this.queue.execute<void>(async () => {
@@ -766,7 +780,7 @@ export class ZStackAdapter extends Adapter {
         });
     }
 
-    public async sendZclFrameToAll(
+    protected async sendZclFrameToAllImpl(
         endpoint: number,
         zclFrame: Zcl.Frame,
         sourceEndpoint: number,
@@ -857,7 +871,24 @@ export class ZStackAdapter extends Adapter {
                         debouncer();
                     }
                 }
+            } else if (object.command.name === "srcRtgInd") {
+                metrics.emit("metric", {
+                    type: MetricType.AdapterRouteIndication,
+                    adapterType: "zstack",
+                    indicationType: "source_route",
+                    networkAddress: object.payload.dstaddr,
+                    ieeeAddr: undefined,
+                    relayCount: object.payload.relaycount,
+                });
             } else if (object.command.name === "concentratorIndCb") {
+                metrics.emit("metric", {
+                    type: MetricType.AdapterRouteIndication,
+                    adapterType: "zstack",
+                    indicationType: "many_to_one",
+                    networkAddress: object.payload.srcaddr,
+                    ieeeAddr: object.payload.extaddr,
+                    relayCount: undefined,
+                });
                 // Some routers may change short addresses and the announcement
                 // is missed by the coordinator. This can happen when there are
                 // power outages or other interruptions in service. They may
