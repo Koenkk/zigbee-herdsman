@@ -117,6 +117,8 @@ export class ZStackAdapter extends Adapter {
         });
 
         const startResult = this.adapterManager.start();
+        // Prevent unhandled rejection if disableLED or stackTune throws before startResult is awaited.
+        startResult.catch(() => {});
 
         if (this.adapterOptions.disableLED) {
             // Wait a bit for adapter to startup, otherwise led doesn't disable (tested with CC2531)

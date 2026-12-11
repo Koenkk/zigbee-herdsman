@@ -2419,6 +2419,37 @@ describe("zstack-adapter", () => {
         expect(mockZnpRequest).toHaveBeenCalledWith(Subsystem.SYS, "stackTune", {operation: 0, value: 2});
     });
 
+    it("Start does not emit unhandledRejection if stackTune fails while adapterManager.start() also rejects", async () => {
+        basicMocks();
+        mockZnpRequestWith(
+            commissioned3x0AlignedRequestMock
+                .clone()
+                .handle(Subsystem.SYS, "stackTune", () => {
+                    throw new Error("SRSP - SYS - stackTune after 6000ms");
+                })
+                .handle(Subsystem.UTIL, "getDeviceInfo", () => {
+                    return Promise.resolve().then(() =>
+                        Promise.resolve().then(() => {
+                            throw new Error("SRSP - UTIL - getDeviceInfo after 6000ms");
+                        }),
+                    );
+                }) as unknown as ZnpRequestMockBuilder,
+        );
+        adapter = new ZStackAdapter(networkOptions, transportOptions, "backup.json", {transmitPower: 2, disableLED: false});
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => unhandled.push(reason);
+        process.on("unhandledRejection", onUnhandled);
+        try {
+            await expect(adapter.start()).rejects.toThrow("SRSP - SYS - stackTune after 6000ms");
+            await Promise.resolve();
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(unhandled).toStrictEqual([]);
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+        }
+    });
+
     it("Support LED should go to false when LED request fails", async () => {
         basicMocks();
         await adapter.start();
