@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import equals from "fast-deep-equal/es6";
-import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from "vitest";
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from "vitest";
 import {AdapterTransport} from "../../../src/adapter";
 import type {ZclPayload} from "../../../src/adapter/events";
 import {ZnpVersion} from "../../../src/adapter/z-stack/adapter/tstype";
@@ -3991,6 +3991,110 @@ describe("zstack-adapter", () => {
             expect(payload[1]).toStrictEqual({eui64: "0x123", nwkAddress: 124, assocDevList: [], startIndex: 0});
         });
         znpReceived(object);
+    });
+
+    describe("metrics", () => {
+        const writeNoRspFrame = () =>
+            Zcl.Frame.create(
+                Zcl.FrameType.GLOBAL,
+                Zcl.Direction.CLIENT_TO_SERVER,
+                true,
+                undefined,
+                100,
+                "writeNoRsp",
+                0,
+                [{attrId: 0, dataType: 0, attrData: null}],
+                {},
+            );
+        const collect = <T extends MetricType>(type: T): Extract<MetricEvent, {type: T}>[] => {
+            const received: Extract<MetricEvent, {type: T}>[] = [];
+            metrics.on("metric", (data) => data.type === type && received.push(data as Extract<MetricEvent, {type: T}>));
+            return received;
+        };
+
+        afterEach(() => {
+            metrics.removeAllListeners("metric");
+        });
+
+        it("emits a data confirm for every attempt, including the retry that succeeds", async () => {
+            basicMocks();
+            dataConfirmCode = 225;
+            dataConfirmCodeReset = true;
+            await adapter.start();
+            const confirms = collect(MetricType.AdapterDataConfirm);
+            await adapter.sendZclFrameToEndpoint("0x02", 2, 20, writeNoRspFrame(), 10000, false, false);
+            expect(confirms).toStrictEqual([
+                {type: MetricType.AdapterDataConfirm, adapterType: "zstack", ieeeAddr: "0x02", status: "MAC_CHANNEL_ACCESS_FAILURE"},
+                {type: MetricType.AdapterDataConfirm, adapterType: "zstack", ieeeAddr: "0x02", status: "SUCCESS"},
+            ]);
+        });
+
+        it("names a data confirm that never arrived TIMEOUT", async () => {
+            basicMocks();
+            await adapter.start();
+            dataConfirmCode = 9999;
+            const confirms = collect(MetricType.AdapterDataConfirm);
+            await expect(adapter.sendZclFrameToEndpoint("0x02", 2, 20, writeNoRspFrame(), 10000, false, true)).rejects.toThrow();
+            expect(confirms.map((c) => c.status)).toStrictEqual(["TIMEOUT"]);
+        });
+
+        it("emits the send queue length once per send, not per retry", async () => {
+            basicMocks();
+            dataConfirmCode = 225;
+            dataConfirmCodeReset = true;
+            await adapter.start();
+            const lengths = collect(MetricType.AdapterSendQueueLength);
+            await adapter.sendZclFrameToEndpoint("0x02", 2, 20, writeNoRspFrame(), 10000, false, false);
+            expect(lengths).toStrictEqual([{type: MetricType.AdapterSendQueueLength, adapterType: "zstack", length: 1}]);
+        });
+
+        it("emits a source route indication with its relay count", async () => {
+            basicMocks();
+            await adapter.start();
+            const indications = collect(MetricType.AdapterRouteIndication);
+            znpReceived(mockZpiObject(Type.AREQ, Subsystem.ZDO, "srcRtgInd", {dstaddr: 124, relaycount: 2, relaylist: [1, 2]}));
+            expect(indications).toStrictEqual([
+                {
+                    type: MetricType.AdapterRouteIndication,
+                    adapterType: "zstack",
+                    indicationType: "source_route",
+                    networkAddress: 124,
+                    ieeeAddr: undefined,
+                    relayCount: 2,
+                },
+            ]);
+        });
+
+        it("emits a many-to-one route indication with the device's IEEE address", async () => {
+            basicMocks();
+            await adapter.start();
+            const indications = collect(MetricType.AdapterRouteIndication);
+            znpReceived(mockZpiObject(Type.AREQ, Subsystem.ZDO, "concentratorIndCb", {srcaddr: 124, extaddr: "0x123", pktCost: 1}));
+            expect(indications).toStrictEqual([
+                {
+                    type: MetricType.AdapterRouteIndication,
+                    adapterType: "zstack",
+                    indicationType: "many_to_one",
+                    networkAddress: 124,
+                    ieeeAddr: "0x123",
+                    relayCount: undefined,
+                },
+            ]);
+        });
+
+        it("emits a route discovery when the adapter discovers a route", async () => {
+            basicMocks();
+            await adapter.start();
+            const discoveries = collect(MetricType.AdapterRouteDiscovery);
+            znpReceived(
+                mockZdoZpiObject<EndDeviceAnnounce>("endDeviceAnnceInd", 125, [
+                    Zdo.Status.SUCCESS,
+                    {capabilities: {...DUMMY_NODE_DESC_RSP_CAPABILITIES, deviceType: 0}, eui64: "0x123", nwkAddress: 125},
+                ]),
+            );
+            await vi.waitFor(() => expect(discoveries).toHaveLength(1));
+            expect(discoveries[0]).toStrictEqual({type: MetricType.AdapterRouteDiscovery, adapterType: "zstack", networkAddress: 125});
+        });
     });
 
     it("Concentrator Callback Indication", async () => {

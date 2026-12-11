@@ -245,6 +245,7 @@ export class ZStackAdapter extends Adapter {
 
     private async discoverRoute(networkAddress: number, waitSettled = true): Promise<void> {
         logger.debug(`Discovering route to ${networkAddress}`, NS);
+        metrics.emit("metric", {type: MetricType.AdapterRouteDiscovery, adapterType: "zstack", networkAddress});
         const payload = {dstAddr: networkAddress, options: 0, radius: Constants.AF.DEFAULT_RADIUS};
         await this.znp.request(Subsystem.ZDO, "extRouteDisc", payload);
 
@@ -491,6 +492,10 @@ export class ZStackAdapter extends Adapter {
                 `(${responseAttempt},${dataRequestAttempt},${this.queue.count()})`,
             NS,
         );
+        // Only on the first attempt: retries re-enter here and would count the same send again.
+        if (responseAttempt === 0 && dataRequestAttempt === 0) {
+            metrics.emit("metric", {type: MetricType.AdapterSendQueueLength, adapterType: "zstack", length: this.queue.count()});
+        }
         let response = null;
         const command = zclFrame.command;
         if (command.response !== undefined && disableResponse === false) {
@@ -526,6 +531,13 @@ export class ZStackAdapter extends Adapter {
             zclFrame.toBuffer(),
             timeout,
         );
+
+        metrics.emit("metric", {
+            type: MetricType.AdapterDataConfirm,
+            adapterType: "zstack",
+            ieeeAddr,
+            status: dataConfirmResult === DataConfirmTimeout ? "TIMEOUT" : (ZnpCommandStatus[dataConfirmResult] ?? String(dataConfirmResult)),
+        });
 
         if (dataConfirmResult !== ZnpCommandStatus.SUCCESS) {
             // In case dataConfirm timesout (= null) or gives an error, try to recover
@@ -859,7 +871,24 @@ export class ZStackAdapter extends Adapter {
                         debouncer();
                     }
                 }
+            } else if (object.command.name === "srcRtgInd") {
+                metrics.emit("metric", {
+                    type: MetricType.AdapterRouteIndication,
+                    adapterType: "zstack",
+                    indicationType: "source_route",
+                    networkAddress: object.payload.dstaddr,
+                    ieeeAddr: undefined,
+                    relayCount: object.payload.relaycount,
+                });
             } else if (object.command.name === "concentratorIndCb") {
+                metrics.emit("metric", {
+                    type: MetricType.AdapterRouteIndication,
+                    adapterType: "zstack",
+                    indicationType: "many_to_one",
+                    networkAddress: object.payload.srcaddr,
+                    ieeeAddr: object.payload.extaddr,
+                    relayCount: undefined,
+                });
                 // Some routers may change short addresses and the announcement
                 // is missed by the coordinator. This can happen when there are
                 // power outages or other interruptions in service. They may
