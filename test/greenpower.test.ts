@@ -1,4 +1,4 @@
-import type {MockInstance} from "vitest";
+import type {Mock, MockInstance} from "vitest";
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from "vitest";
 import type {ZclPayload} from "../src/adapter/events";
 import {GreenPower} from "../src/controller/greenPower";
@@ -9,6 +9,7 @@ import * as Zcl from "../src/zspec/zcl";
 
 describe("GreenPower", () => {
     let gp: GreenPower;
+    let sendZclFrameToAll: Mock;
     let logDebugSpy: MockInstance;
     let logInfoSpy: MockInstance;
     let logWarningSpy: MockInstance;
@@ -87,6 +88,14 @@ describe("GreenPower", () => {
         };
     };
 
+    const getSentPairingOptions = (): ReturnType<typeof GreenPower.decodePairingOptions> => {
+        const pairings = sendZclFrameToAll.mock.calls.map((call) => call[1] as Zcl.Frame).filter((frame) => frame.command.name === "pairing");
+
+        expect(pairings).toHaveLength(1);
+
+        return GreenPower.decodePairingOptions(pairings[0].payload.options);
+    };
+
     beforeAll(() => {
         vi.useFakeTimers();
 
@@ -98,12 +107,13 @@ describe("GreenPower", () => {
 
     beforeEach(() => {
         clearLogMocks();
+        sendZclFrameToAll = vi.fn();
 
         gp = new GreenPower(
             // @ts-expect-error minimal mock
             {
                 getCoordinatorIEEE: vi.fn(),
-                sendZclFrameToAll: vi.fn(),
+                sendZclFrameToAll,
                 sendZclFrameToEndpoint: vi.fn(),
                 getNetworkParameters: vi.fn(),
             },
@@ -512,11 +522,7 @@ describe("GreenPower", () => {
                 securityKey: frame.payload.commandFrame.securityKey,
             });
             expect(logInfoSpy).toHaveBeenNthCalledWith(1, "[COMMISSIONING] srcID=1496140231 gpp=NO", "zh:controller:greenpower");
-            expect(logDebugSpy).toHaveBeenNthCalledWith(
-                1,
-                "[PAIRING] srcID=1496140231 gpp=NO options=58696 (addSink=true commMode=2)",
-                "zh:controller:greenpower",
-            );
+            expect(getSentPairingOptions()).toMatchObject({addSink: true, communicationMode: 0b10, securityLevel: 0b11, securityKeyType: 0b100});
 
             const clonedFrame = Zcl.Frame.fromBuffer(payload.clusterID, payload.header, payload.data, {});
             clonedFrame.payload.commandID = 0xe0;
@@ -941,11 +947,7 @@ describe("GreenPower", () => {
                 securityKey: frame.payload.commandFrame.securityKey,
             });
             expect(logInfoSpy).toHaveBeenNthCalledWith(1, "[COMMISSIONING] srcID=344902069 gpp=NO", "zh:controller:greenpower");
-            expect(logDebugSpy).toHaveBeenNthCalledWith(
-                1,
-                "[PAIRING] srcID=344902069 gpp=NO options=58696 (addSink=true commMode=2)",
-                "zh:controller:greenpower",
-            );
+            expect(getSentPairingOptions()).toMatchObject({addSink: true, communicationMode: 0b10, securityLevel: 0b11, securityKeyType: 0b100});
 
             const clonedFrame = Zcl.Frame.fromBuffer(payload.clusterID, payload.header, payload.data, {});
             clonedFrame.payload.commandID = 0xe0;
