@@ -623,6 +623,7 @@ describe("Ember Adapter Layer", () => {
         expect(mockEzspSetConfigurationValue).toHaveBeenCalledWith(EzspConfigId.MAX_END_DEVICE_CHILDREN, config.MAX_END_DEVICE_CHILDREN);
         expect(mockEzspSetConfigurationValue).toHaveBeenCalledWith(EzspConfigId.END_DEVICE_POLL_TIMEOUT, config.END_DEVICE_POLL_TIMEOUT);
         expect(mockEzspSetConfigurationValue).toHaveBeenCalledWith(EzspConfigId.TRANSIENT_KEY_TIMEOUT_S, config.TRANSIENT_KEY_TIMEOUT_S);
+        expect(mockEzspSetConfigurationValue).toHaveBeenCalledWith(EzspConfigId.FRAGMENT_WINDOW_SIZE, 1);
         expect(mockEzspSetConcentrator).toHaveBeenCalledWith(
             true,
             EMBER_LOW_RAM_CONCENTRATOR,
@@ -3157,6 +3158,169 @@ describe("Ember Adapter Layer", () => {
                     assocDevList: [],
                 } as ZdoTypes.NetworkAddressResponse,
             ]);
+        });
+
+        describe("APS fragmentation", () => {
+            const defaultSendImpl = mockEzspSend.getMockImplementation();
+            const FRAGMENT_OPTIONS = EmberApsOption.FRAGMENT | EmberApsOption.RETRY;
+
+            afterEach(() => {
+                mockEzspSend.mockImplementation(defaultSendImpl!);
+            });
+
+            /** ~210 bytes ZCL frame, too long for a single APS frame */
+            const createLongZclFrame = (): Zcl.Frame =>
+                Zcl.Frame.create(
+                    Zcl.FrameType.GLOBAL,
+                    Zcl.Direction.CLIENT_TO_SERVER,
+                    true,
+                    undefined,
+                    7,
+                    "write",
+                    "genBasic",
+                    [{attrId: 0x0010, dataType: Zcl.DataType.CHAR_STR, attrData: "x".repeat(200)}],
+                    {},
+                );
+
+            /**
+             * NCP mock: rejects payloads longer than `maxLength` with MESSAGE_TOO_LONG,
+             * assigns the APS sequence to the first fragment and acknowledges fragments via `messageSent`.
+             */
+            const mockFragmentingNcp = (
+                maxLength: number,
+                sentStatus: (index: number) => SLStatus = () => SLStatus.OK,
+                emitSent = true,
+            ): {apsFrame: EmberApsFrame; data: Buffer}[] => {
+                const sent: {apsFrame: EmberApsFrame; data: Buffer}[] = [];
+
+                mockEzspSend.mockImplementation((type: EmberOutgoingMessageType, destination: number, apsFrame: EmberApsFrame, data: Buffer) => {
+                    if (data.length > maxLength) {
+                        return Promise.resolve([SLStatus.MESSAGE_TOO_LONG, 0]);
+                    }
+
+                    const messageTag = ++mockMessageTag;
+
+                    if (apsFrame.options & EmberApsOption.FRAGMENT) {
+                        sent.push({apsFrame: {...apsFrame}, data: Buffer.from(data)});
+
+                        if ((apsFrame.groupId & 0xff) === 0) {
+                            apsFrame.sequence = 0x42; // set by stack
+                        }
+
+                        if (emitSent) {
+                            const frame = {...apsFrame};
+                            const status = sentStatus(apsFrame.groupId & 0xff);
+
+                            setTimeout(() => {
+                                mockEzspEmitter.emit("messageSent", status, type, destination, frame, messageTag);
+                            }, 50);
+                        }
+                    }
+
+                    return Promise.resolve([SLStatus.OK, messageTag]);
+                });
+
+                return sent;
+            };
+
+            it("Adapter impl: sendZclFrameToEndpoint sends a frame too long for one APS frame as APS fragments", async () => {
+                const sent = mockFragmentingNcp(82);
+                const zclFrame = createLongZclFrame();
+                const data = zclFrame.toBuffer();
+                const count = Math.ceil(data.length / 80);
+
+                const p = adapter.sendZclFrameToEndpoint("0x1122334455667788", 1234, 1, zclFrame, 10000, true, false);
+
+                await vi.advanceTimersByTimeAsync(1000);
+                await expect(p).resolves.toStrictEqual(undefined);
+                expect(count).toBeGreaterThan(1);
+                expect(sent.length).toStrictEqual(count);
+
+                for (const [index, {apsFrame}] of sent.entries()) {
+                    expect(apsFrame.groupId).toStrictEqual((count << 8) | index);
+                    expect(apsFrame.options & FRAGMENT_OPTIONS).toStrictEqual(FRAGMENT_OPTIONS);
+                    // stack assigns the sequence on the first fragment, the others reuse it
+                    expect(apsFrame.sequence).toStrictEqual(index === 0 ? 0 : 0x42);
+                    expect(apsFrame.clusterId).toStrictEqual(zclFrame.cluster.ID);
+                    expect(apsFrame.destinationEndpoint).toStrictEqual(1);
+                }
+
+                expect(sent.slice(0, -1).every((s) => s.data.length === 80)).toStrictEqual(true);
+                expect(Buffer.concat(sent.map((s) => s.data))).toStrictEqual(data);
+            });
+
+            it("Adapter impl: sendZclFrameToEndpoint reduces APS fragment size when the stack still rejects it as too long", async () => {
+                const sent = mockFragmentingNcp(72);
+                const zclFrame = createLongZclFrame();
+                const data = zclFrame.toBuffer();
+                const count = Math.ceil(data.length / 72);
+
+                const p = adapter.sendZclFrameToEndpoint("0x1122334455667788", 1234, 1, zclFrame, 10000, true, false);
+
+                await vi.advanceTimersByTimeAsync(1000);
+                await expect(p).resolves.toStrictEqual(undefined);
+                expect(sent.length).toStrictEqual(count);
+                expect(sent.every((s) => s.data.length <= 72)).toStrictEqual(true);
+                expect(sent.map((s) => s.apsFrame.groupId)).toStrictEqual(Array.from({length: count}, (_v, i) => (count << 8) | i));
+                expect(Buffer.concat(sent.map((s) => s.data))).toStrictEqual(data);
+            });
+
+            it("Adapter impl: sendZclFrameToEndpoint handles messageSent of an APS fragment received before waiting for it", async () => {
+                const sent: Buffer[] = [];
+
+                mockEzspSend.mockImplementation((type: EmberOutgoingMessageType, destination: number, apsFrame: EmberApsFrame, data: Buffer) => {
+                    if (data.length > 82) {
+                        return Promise.resolve([SLStatus.MESSAGE_TOO_LONG, 0]);
+                    }
+
+                    const messageTag = ++mockMessageTag;
+
+                    sent.push(Buffer.from(data));
+                    mockEzspEmitter.emit("messageSent", SLStatus.OK, type, destination, {...apsFrame}, messageTag);
+
+                    return Promise.resolve([SLStatus.OK, messageTag]);
+                });
+
+                const zclFrame = createLongZclFrame();
+                const p = adapter.sendZclFrameToEndpoint("0x1122334455667788", 1234, 1, zclFrame, 10000, true, false);
+
+                await vi.advanceTimersByTimeAsync(100);
+                await expect(p).resolves.toStrictEqual(undefined);
+                expect(Buffer.concat(sent)).toStrictEqual(zclFrame.toBuffer());
+            });
+
+            it("Adapter impl: sendZclFrameToEndpoint throws when an APS fragment is not delivered", async () => {
+                const sent = mockFragmentingNcp(82, (index) => (index === 1 ? SLStatus.ZIGBEE_DELIVERY_FAILED : SLStatus.OK));
+                const zclFrame = createLongZclFrame();
+
+                const p = defuseRejection(adapter.sendZclFrameToEndpoint("0x1122334455667788", 1234, 1, zclFrame, 10000, true, false));
+
+                await vi.advanceTimersByTimeAsync(1000);
+                await expect(p).rejects.toThrow("Failed to send request with status=ZIGBEE_DELIVERY_FAILED.");
+                expect(sent.length).toStrictEqual(2);
+            });
+
+            it("Adapter impl: sendZclFrameToEndpoint throws when an APS fragment is never acknowledged", async () => {
+                const sent = mockFragmentingNcp(82, undefined, false);
+                const zclFrame = createLongZclFrame();
+
+                const p = defuseRejection(adapter.sendZclFrameToEndpoint("0x1122334455667788", 1234, 1, zclFrame, 10000, true, false));
+
+                await vi.advanceTimersByTimeAsync(11000);
+                await expect(p).rejects.toThrow("Failed to send request with status=TIMEOUT.");
+                expect(sent.length).toStrictEqual(1);
+            });
+
+            it("Adapter impl: sendZclFrameToEndpoint throws when even small APS fragments are too long", async () => {
+                const sent = mockFragmentingNcp(20);
+                const zclFrame = createLongZclFrame();
+
+                const p = defuseRejection(adapter.sendZclFrameToEndpoint("0x1122334455667788", 1234, 1, zclFrame, 10000, true, false));
+
+                await vi.advanceTimersByTimeAsync(1000);
+                await expect(p).rejects.toThrow("Failed to send request with status=MESSAGE_TOO_LONG.");
+                expect(sent.length).toStrictEqual(0);
+            });
         });
 
         it("Adapter impl: sendZclFrameToEndpoint with default response to global", async () => {
