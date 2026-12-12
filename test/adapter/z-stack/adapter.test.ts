@@ -2440,7 +2440,7 @@ describe("zstack-adapter", () => {
         const onUnhandled = (reason: unknown) => unhandled.push(reason);
         process.on("unhandledRejection", onUnhandled);
         try {
-            await expect(adapter.start()).rejects.toThrow("SRSP - SYS - stackTune after 6000ms");
+            await expect(adapter.start()).rejects.toThrow("SRSP - UTIL - getDeviceInfo after 6000ms");
             await Promise.resolve();
             await Promise.resolve();
             await Promise.resolve();
