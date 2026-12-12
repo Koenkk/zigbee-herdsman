@@ -128,7 +128,7 @@ importers:
         specifier: ^1.0.2
         version: 1.0.2
       zigbee-on-host:
-        specifier: ^0.3.3
+        specifier: ^0.3.4
         version: 0.3.4
     devDependencies:
       '@biomejs/biome':
