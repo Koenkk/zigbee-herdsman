@@ -158,6 +158,13 @@ interface ApsRequest {
     resolve: (value: any) => void;
     reject: (value: Error) => void;
     ts: number; // time sent
+    /** time the request was enqueued, keeps rescheduled requests in their original order */
+    queuedAt: number;
+    /** the request fails when it could not be sent until then, however often it was rescheduled */
+    deadline: number;
+    /** not sent before this time, set when the firmware answered Busy */
+    retryAt?: number;
+    busyRetries?: number;
 }
 
 interface WaitForDataRequest {

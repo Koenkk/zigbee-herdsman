@@ -37,6 +37,63 @@ const DEV_STATUS_APS_INDICATION = 0x08;
 const DEV_STATUS_APS_FREE_SLOTS = 0x20;
 //const DEV_STATUS_CONFIG_CHANGED = 0x10;
 
+/** Requests in flight on firmware whose free-slots flag can't be trusted (see apsRequestsInFlightLimit). */
+export const APS_IN_FLIGHT_LIMIT_UNTRUSTED_FLAG = 8;
+/** Wait after a Busy answer before the request is sent again, multiplied by its Busy count. */
+export const APS_BUSY_BACKOFF_MS = 100;
+export const APS_BUSY_BACKOFF_MAX_MS = 500;
+
+/**
+ * How many APS-DATA.requests may wait for their confirm at the same time.
+ *
+ * An explicit `concurrent` adapter option wins. Otherwise the firmware's free-slots flag decides,
+ * except on ConBee II / RaspBee II firmware older than 0x28020700: it never cleared the flag while
+ * connected, so the host has to cap the requests itself.
+ */
+export function apsRequestsInFlightLimit(firmwareVersion: number, concurrent?: number): number {
+    if (concurrent !== undefined && concurrent > 0) {
+        return concurrent;
+    }
+
+    const platform = (firmwareVersion >> 8) & 0xff;
+    const version = firmwareVersion >>> 16;
+
+    if (platform === 0x09 || (platform === 0x07 && version >= 0x2802)) {
+        return Number.POSITIVE_INFINITY;
+    }
+
+    return APS_IN_FLIGHT_LIMIT_UNTRUSTED_FLAG;
+}
+
+/**
+ * Puts a request the firmware answered with Busy back into the APS queue, in its original order,
+ * to be sent again after a short backoff. Returns false once its deadline has passed.
+ */
+export function rescheduleBusyApsRequest(req: ApsRequest, now: number): boolean {
+    if (now >= req.deadline) {
+        return false;
+    }
+
+    req.busyRetries = (req.busyRetries ?? 0) + 1;
+    req.retryAt = now + Math.min(APS_BUSY_BACKOFF_MS * req.busyRetries, APS_BUSY_BACKOFF_MAX_MS);
+
+    const index = apsQueue.findIndex((r) => r.queuedAt > req.queuedAt);
+    if (index < 0) {
+        apsQueue.push(req);
+    } else {
+        apsQueue.splice(index, 0, req);
+    }
+
+    return true;
+}
+
+export interface DriverOptions {
+    /** see apsRequestsInFlightLimit */
+    concurrent?: number;
+    /** minimum milliseconds between two APS-DATA.requests */
+    delay?: number;
+}
+
 enum DriverState {
     Init = 0,
     Connected = 1,
@@ -98,6 +155,8 @@ class Driver extends events.EventEmitter {
     private txSeq = 0;
     private txTime = 0;
     private networkOptions: NetworkOptions;
+    private driverOptions: DriverOptions;
+    private lastApsRequestTime = 0;
     private backup: Backup | undefined;
     private configMatchesBackup = false;
     private configIsNewNetwork = false;
@@ -118,11 +177,18 @@ class Driver extends events.EventEmitter {
     public paramFrameCounter = 0;
     public paramApsUseExtPanid = 0n;
 
-    public constructor(transport: AdapterTransport, networkOptions: NetworkOptions, backup: Backup | undefined, firmwareLog: string[]) {
+    public constructor(
+        transport: AdapterTransport,
+        networkOptions: NetworkOptions,
+        backup: Backup | undefined,
+        firmwareLog: string[],
+        driverOptions: DriverOptions = {},
+    ) {
         super();
         this.seqNumber = 0;
         this.configChanged = 0;
         this.networkOptions = networkOptions;
+        this.driverOptions = driverOptions;
         this.transport = transport;
         this.backup = backup;
         this.firmwareLog = firmwareLog;
@@ -1107,7 +1173,8 @@ class Driver extends events.EventEmitter {
             //logger.debug(`push enqueue send data request to apsQueue. seqNr: ${seqNumber}`, NS);
             const ts = Date.now();
             const commandId = FirmwareCommand.ApsDataRequest;
-            const req: ApsRequest = {commandId, seqNumber, request, resolve, reject, ts};
+            const deadline = ts + (request.timeout || PARAM.PARAM.APS.MAX_SEND_TIMEOUT);
+            const req: ApsRequest = {commandId, seqNumber, request, resolve, reject, ts, queuedAt: ts, deadline};
             apsQueue.push(req);
             this.emitStateEvent(DriverEvent.EnqueuedApsDataRequest, req.seqNumber);
         });
@@ -1122,13 +1189,29 @@ class Driver extends events.EventEmitter {
             return;
         }
 
+        const now = Date.now();
+        const next = apsQueue[0];
+
+        if (next.retryAt !== undefined && now < next.retryAt) {
+            return;
+        }
+
+        if (apsBusyQueue.length >= apsRequestsInFlightLimit(this.paramFirmwareVersion, this.driverOptions.concurrent)) {
+            return;
+        }
+
+        if (this.driverOptions.delay && now - this.lastApsRequestTime < this.driverOptions.delay) {
+            return;
+        }
+
         const req = apsQueue.shift();
         if (!req) {
             return;
         }
 
         if (req.request) {
-            req.ts = Date.now();
+            req.ts = now;
+            this.lastApsRequestTime = now;
 
             if (req.commandId !== FirmwareCommand.ApsDataRequest) {
                 // should never happen
@@ -1210,6 +1293,17 @@ class Driver extends events.EventEmitter {
     }
 
     private processApsBusyQueueTimeouts(): void {
+        // requests still waiting to be sent, e.g. behind a full firmware queue or after Busy answers
+        let q = apsQueue.length;
+        while (q--) {
+            const req = apsQueue[q];
+
+            if (Date.now() >= req.deadline) {
+                apsQueue.splice(q, 1);
+                req.reject(new Error(`Timeout for queued APS-DATA.request, seq: ${req.seqNumber}, busy retries: ${req.busyRetries ?? 0}`));
+            }
+        }
+
         let i = apsBusyQueue.length;
         while (i--) {
             const req = apsBusyQueue[i];
