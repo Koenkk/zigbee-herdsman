@@ -310,8 +310,10 @@ export class DeconzAdapter extends Adapter {
         if (indication) {
             try {
                 const data = await indication;
-                // biome-ignore lint/style/noNonNullAssertion: ignored using `--suppress`
-                return data.zdo! as ZdoTypes.RequestToResponseMap[K];
+                if (data.zdo === undefined) {
+                    throw new Error(`Malformed ZDO response for cluster ${responseClusterId} seq ${transactionID}`);
+                }
+                return data.zdo as ZdoTypes.RequestToResponseMap[K];
             } catch (error) {
                 if (responseClusterId === Zdo.ClusterId.ACTIVE_ENDPOINTS_RESPONSE && networkAddress === 0) {
                     // TODO(mpi): Check following statement on older firmware versions.
