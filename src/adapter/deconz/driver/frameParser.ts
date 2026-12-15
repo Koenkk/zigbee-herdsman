@@ -346,13 +346,12 @@ function parseApsDataIndicationResponse(inview: DataView): ReceivedDataResponse 
             if (srcAddrMode === ApsAddressMode.NwkAndIeee) {
                 srcAddr64 = uview.getU64().toString(16).padStart(16, "0");
             }
+        } else if (srcAddrMode === ApsAddressMode.Ieee) {
+            srcAddr64 = uview.getU64().toString(16).padStart(16, "0");
+            srcAddr = srcAddr64;
         } else {
             throw new Error(`unsupported source address mode: ${srcAddrMode}`);
         }
-        //  else if (srcAddrMode === PARAM.PARAM.addressMode.IEEE_ADDR) {
-        //     srcAddr64 = uview.getU64().toString(16).padStart(16, '0');
-        //     srcAddr = srcAddr64;
-        // }
 
         const srcEndpoint = uview.getU8();
         const profileId = uview.getU16();
@@ -384,6 +383,15 @@ function parseApsDataIndicationResponse(inview: DataView): ReceivedDataResponse 
 
         const asduPayload = Buffer.from(asdu);
 
+        let zdo: ReceivedDataResponse["zdo"];
+        if (profileId === Zdo.ZDO_PROFILE_ID && (clusterId >= 0x8000 || clusterId === Zdo.ClusterId.END_DEVICE_ANNOUNCE)) {
+            try {
+                zdo = Zdo.Buffalo.readResponse(true, clusterId, asduPayload);
+            } catch (error) {
+                logger.debug(`Failed to parse ZDO response for cluster 0x${clusterId.toString(16)}: ${error}`, NS);
+            }
+        }
+
         const response: ReceivedDataResponse = {
             commandId,
             seqNr,
@@ -405,7 +413,7 @@ function parseApsDataIndicationResponse(inview: DataView): ReceivedDataResponse 
             asduPayload,
             lqi,
             rssi,
-            zdo: profileId === Zdo.ZDO_PROFILE_ID ? Zdo.Buffalo.readResponse(true, clusterId, asduPayload) : undefined,
+            zdo,
         };
 
         frameParserEvents.emit("receivedDataPayload", response);
