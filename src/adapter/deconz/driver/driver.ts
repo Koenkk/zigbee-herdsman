@@ -1212,6 +1212,8 @@ class Driver extends events.EventEmitter {
         if (req.request) {
             req.ts = now;
             this.lastApsRequestTime = now;
+            // the serial sequence number taken at enqueue may have wrapped while the request waited
+            req.seqNumber = this.nextSeqNumber();
 
             if (req.commandId !== FirmwareCommand.ApsDataRequest) {
                 // should never happen

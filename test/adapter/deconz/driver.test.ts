@@ -270,7 +270,27 @@ describe("deCONZ driver APS flow control", () => {
             vi.setSystemTime(T0 + APS_BUSY_BACKOFF_MS);
             pump(driver, 1);
             expect(write).toHaveBeenCalledTimes(2);
-            expect(apsBusyQueue.map((r) => r.seqNumber)).toStrictEqual([seq]);
+            expect(apsBusyQueue.length).toStrictEqual(1);
+        });
+
+        it("sends each attempt with a fresh sequence number", () => {
+            const driver = makeDriver(CONBEE2_FIXED);
+            enqueue(driver, 1);
+            pump(driver, 1);
+            const first = apsBusyQueue[0].seqNumber;
+
+            processFrame(requestResponse(first, CommandStatus.Busy));
+            vi.setSystemTime(T0 + APS_BUSY_BACKOFF_MS);
+            pump(driver, 1);
+            const second = apsBusyQueue[0].seqNumber;
+
+            expect(second).not.toStrictEqual(first);
+            expect(write.mock.calls[1][0]).not.toStrictEqual(write.mock.calls[0][0]);
+
+            // a late answer to the first attempt no longer matches the resent request
+            processFrame(requestResponse(first, CommandStatus.Busy));
+            expect(apsBusyQueue.map((r) => r.seqNumber)).toStrictEqual([second]);
+            expect(apsQueue.length).toStrictEqual(0);
         });
     });
 });
