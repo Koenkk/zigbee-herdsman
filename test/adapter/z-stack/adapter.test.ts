@@ -2412,6 +2412,64 @@ describe("zstack-adapter", () => {
         expect(mockZnpRequest).toHaveBeenCalledWith(Subsystem.SYS, "resetReq", {type: 0});
     });
 
+    describe("Adapter reset indication", () => {
+        const resetInd = (reason: number) =>
+            mockZpiObject(Type.AREQ, Subsystem.SYS, "resetInd", {reason, transportrev: 2, productid: 1, majorrel: 2, minorrel: 7, hwrev: 1});
+
+        it("emits disconnected once when the adapter resets after start", async () => {
+            basicMocks();
+            await adapter.start();
+            const onDisconnected = vi.fn();
+            adapter.on("disconnected", onDisconnected);
+
+            znpReceived(resetInd(96));
+            znpReceived(resetInd(16));
+
+            expect(onDisconnected).toHaveBeenCalledTimes(1);
+            expect(mockLogger.error).toHaveBeenCalledWith("Adapter reset unexpectedly (reason 96), its network is no longer running", "zh:zstack");
+        });
+
+        it("ignores a reset before start has completed", () => {
+            const onDisconnected = vi.fn();
+            adapter.on("disconnected", onDisconnected);
+
+            znpReceived(resetInd(0));
+
+            expect(onDisconnected).not.toHaveBeenCalled();
+        });
+
+        it("ignores the reset it requested itself", async () => {
+            basicMocks();
+            await adapter.start();
+            const onDisconnected = vi.fn();
+            adapter.on("disconnected", onDisconnected);
+            mockZnpRequest.mockImplementationOnce(() => {
+                znpReceived(resetInd(1));
+                return Promise.resolve(undefined);
+            });
+
+            await adapter.reset("soft");
+
+            expect(onDisconnected).not.toHaveBeenCalled();
+
+            znpReceived(resetInd(16));
+
+            expect(onDisconnected).toHaveBeenCalledTimes(1);
+        });
+
+        it("ignores a reset after stop", async () => {
+            basicMocks();
+            await adapter.start();
+            const onDisconnected = vi.fn();
+            adapter.on("disconnected", onDisconnected);
+
+            await adapter.stop();
+            znpReceived(resetInd(16));
+
+            expect(onDisconnected).not.toHaveBeenCalled();
+        });
+    });
+
     it("Start with transmit power set", async () => {
         basicMocks();
         adapter = new ZStackAdapter(networkOptions, transportOptions, "backup.json", {transmitPower: 2, disableLED: false});
