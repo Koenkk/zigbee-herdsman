@@ -95,6 +95,7 @@ export class Database {
 
     public write(): void {
         logger.debug(`Writing database to '${this.path}'`, NS);
+        const startTime = performance.now();
         let lines = "";
 
         for (const entry of this.entries.values()) {
@@ -120,6 +121,7 @@ export class Database {
         fs.fsyncSync(fd);
         fs.closeSync(fd);
         fs.renameSync(tmpPath, this.path);
+        logger.debug(`Saved database to '${this.path}' (${this.entries.size} entries, ${Math.round(performance.now() - startTime)}ms)`, NS);
     }
 
     public clear(): void {
