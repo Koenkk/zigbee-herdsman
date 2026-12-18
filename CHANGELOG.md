@@ -1,5 +1,17 @@
 # Changelog
 
+## [11.4.2](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.1...v11.4.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* Deconz: support adapter_concurrent + adapter_delay. Retry "Busy" requests ([#2000](https://github.com/Koenkk/zigbee-herdsman/issues/2000)) ([6dbd0ec](https://github.com/Koenkk/zigbee-herdsman/commit/6dbd0eca8307a67c58f9d33ae948ca92c27006c2))
+* Deconz: support IEEE source address mode and skip ZDO response parsing for incoming ZDO requests ([#1991](https://github.com/Koenkk/zigbee-herdsman/issues/1991)) ([48c6fcd](https://github.com/Koenkk/zigbee-herdsman/commit/48c6fcd956195d0ee0d9c9f179e5889498f28507))
+* **ignore:** bump the minor-patch group across 1 directory with 3 updates ([#2005](https://github.com/Koenkk/zigbee-herdsman/issues/2005)) ([70d1903](https://github.com/Koenkk/zigbee-herdsman/commit/70d19031b11a853db6e04f76712ac966ddd57421))
+* **ignore:** bump vite from 7.3.7 to 7.3.8 ([#2004](https://github.com/Koenkk/zigbee-herdsman/issues/2004)) ([ac9334b](https://github.com/Koenkk/zigbee-herdsman/commit/ac9334b56e797ca7ca0a5ce70c4512baca2d40f3))
+* Log when database save completes ([#2006](https://github.com/Koenkk/zigbee-herdsman/issues/2006)) ([bc7b92a](https://github.com/Koenkk/zigbee-herdsman/commit/bc7b92a1624c5b04d3506338dea352ec8d7a5155))
+* Z-Stack: treat an unexpected adapter reset as a disconnect ([#2001](https://github.com/Koenkk/zigbee-herdsman/issues/2001)) ([7d1be0b](https://github.com/Koenkk/zigbee-herdsman/commit/7d1be0b94d84694c3cbc07aa8bbe101c46cec1e2))
+
 ## [11.4.1](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.0...v11.4.1) (2026-12-12)
 
 
