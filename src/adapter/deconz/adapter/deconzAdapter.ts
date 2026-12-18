@@ -66,7 +66,10 @@ export class DeconzAdapter extends Adapter {
             }
         }
 
-        this.driver = new Driver(this.transport, networkOptions, this.getStoredBackup(), firmwareLog);
+        this.driver = new Driver(this.transport, networkOptions, this.getStoredBackup(), firmwareLog, {
+            concurrent: adapterOptions?.concurrent,
+            delay: adapterOptions?.delay,
+        });
 
         this.driver.on("rxFrame", (frame) => processFrame(frame));
         this.openRequestsQueue = [];

@@ -17,7 +17,7 @@ import {
     type ReceivedDataResponse,
     type Request,
 } from "./constants";
-import {apsBusyQueue, apsQueue, busyQueue} from "./driver";
+import {apsBusyQueue, apsQueue, busyQueue, rescheduleBusyApsRequest} from "./driver";
 
 const NS = "zh:deconz:frameparser";
 
@@ -737,7 +737,20 @@ function processFrame(frame: Uint8Array): void {
             return;
         }
 
-        // TODO(mpi): Within the timeout we should reschedule the APS-DATA.request (given that network state = connected)
+        if (status === CommandStatus.Busy) {
+            // no free request slot in the firmware: send it again shortly, within the request's timeout
+            queue.splice(i, 1);
+            const apsReq = req as ApsRequest;
+
+            if (rescheduleBusyApsRequest(apsReq, Date.now())) {
+                logger.debug(`APS-DATA.request seq: ${seqNumber} answered Busy, rescheduled (retry ${apsReq.busyRetries})`, NS);
+                return;
+            }
+
+            apsReq.reject(new Error(`Command ApsDataRequest failed with status: Busy, retried ${apsReq.busyRetries ?? 0} times until its timeout`));
+            return;
+        }
+
         // continue to reject as there will be no APS-DATA.confirm
     }
 
