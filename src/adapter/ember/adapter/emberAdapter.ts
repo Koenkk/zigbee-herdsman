@@ -34,6 +34,7 @@ import {
     EmberApsOption,
     EmberDeviceUpdate,
     EmberExtendedSecurityBitmask,
+    EmberGPStatus,
     EmberIncomingMessageType,
     EmberInitialSecurityBitmask,
     EmberInterpanMessageType,
@@ -283,6 +284,7 @@ export class EmberAdapter extends Adapter {
 
         this.ezsp.on("zdoResponse", this.onZDOResponse.bind(this));
         this.ezsp.on("incomingMessage", this.onIncomingMessage.bind(this));
+        this.ezsp.on("greenPowerMessage", this.onGreenPowerMessage.bind(this));
         this.ezsp.on("touchlinkMessage", this.onTouchlinkMessage.bind(this));
         this.ezsp.on("stackStatus", this.onStackStatus.bind(this));
         this.ezsp.on("trustCenterJoin", this.onTrustCenterJoin.bind(this));
@@ -564,6 +566,37 @@ export class EmberAdapter extends Adapter {
             groupID: apsFrame.groupId,
             wasBroadcast: type === EmberIncomingMessageType.BROADCAST || type === EmberIncomingMessageType.BROADCAST_LOOPBACK,
             destinationEndpoint: apsFrame.destinationEndpoint,
+        };
+
+        this.oneWaitress.resolveZCL(payload);
+        this.emit("zclPayload", payload);
+    }
+
+    /**
+     * Emitted from @see Ezsp.ezspGpepIncomingMessageHandler
+     *
+     * @param status
+     * @param lastHopLqi
+     * @param sender
+     * @param messageContents
+     */
+    private onGreenPowerMessage(status: EmberGPStatus, lastHopLqi: number, sender: NodeId, messageContents: Buffer): void {
+        if (status === EmberGPStatus.AUTH_FAILURE || status === EmberGPStatus.DROP_FRAME) {
+            logger.debug(`<=x= [GP] Dropping GPDF from ${sender} with status ${EmberGPStatus[status]}.`, NS);
+            return;
+        }
+
+        const payload: ZclPayload = {
+            clusterID: Zcl.Clusters.greenPower.ID,
+            header: Zcl.Header.fromBuffer(messageContents),
+            address: sender,
+            data: messageContents,
+            endpoint: ZSpec.GP_ENDPOINT,
+            linkquality: lastHopLqi,
+            groupID: ZSpec.GP_GROUP_ID,
+            wasBroadcast: false,
+            destinationEndpoint: ZSpec.GP_ENDPOINT,
+            gpProcessed: status === EmberGPStatus.OK,
         };
 
         this.oneWaitress.resolveZCL(payload);
