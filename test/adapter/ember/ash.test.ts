@@ -15,7 +15,7 @@ import {
 } from "../../../src/adapter/ember/ezsp/consts";
 import {EzspFrameID} from "../../../src/adapter/ember/ezsp/enums";
 import {CONFIG_TX_K, UartAsh} from "../../../src/adapter/ember/uart/ash";
-import {EZSP_HOST_RX_POOL_SIZE, TX_POOL_BUFFERS} from "../../../src/adapter/ember/uart/consts";
+import {ASH_MAX_TIMEOUTS, EZSP_HOST_RX_POOL_SIZE, TX_POOL_BUFFERS} from "../../../src/adapter/ember/uart/consts";
 import {EzspBuffer} from "../../../src/adapter/ember/uart/queues";
 import {lowByte} from "../../../src/adapter/ember/utils/math";
 import {AdapterTransport} from "../../../src/adapter/transport";
@@ -274,6 +274,24 @@ describe("Ember UART ASH Protocol", () => {
         it("TODO: Sends DATA frame with NR flags when buffers are low on host", async () => {});
 
         it("TODO: Sends DATA frame but times out waiting for response", async () => {});
+
+        it("Emits fatal error when reaching max ACK timeouts", () => {
+            // https://github.com/Koenkk/zigbee2mqtt/issues/33937
+            const emitSpy = vi.spyOn(uartAsh, "emit");
+
+            // mimic unACK'ed frame with expired ACK timer, one timeout away from max
+            //@ts-expect-error private
+            uartAsh.frmTx = 1;
+            //@ts-expect-error private
+            uartAsh.timeouts = ASH_MAX_TIMEOUTS - 1;
+            //@ts-expect-error private
+            uartAsh.ackTimer = performance.now() - 100000;
+
+            uartAsh.sendExec();
+
+            expect(uartAsh.connected).toBeFalsy();
+            expect(emitSpy).toHaveBeenCalledWith("fatalError", EzspStatus.HOST_FATAL_ERROR);
+        });
 
         it("TODO: Resends DATA frame", async () => {});
 

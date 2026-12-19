@@ -642,7 +642,8 @@ export class UartAsh extends EventEmitter<UartAshEventMap> {
                     logger.debug(() => `Timer expired waiting for ACK for ${reTx ? "frmReTx" : "frmTx"}=${expectedFrm}, ackRx=${this.ackRx}`, NS);
 
                     if (++this.timeouts >= ASH_MAX_TIMEOUTS) {
-                        this.hostDisconnect(EzspStatus.ASH_ERROR_TIMEOUTS);
+                        // same as `onFrame`, upper layers must be notified or the host stays disconnected
+                        this.emit("fatalError", this.hostDisconnect(EzspStatus.ASH_ERROR_TIMEOUTS));
 
                         return;
                     }
