@@ -17,7 +17,7 @@ import {
     type ReceivedDataResponse,
     type Request,
 } from "./constants";
-import {apsBusyQueue, apsQueue, busyQueue} from "./driver";
+import {apsBusyQueue, apsQueue, busyQueue, rescheduleBusyApsRequest} from "./driver";
 
 const NS = "zh:deconz:frameparser";
 
@@ -346,13 +346,12 @@ function parseApsDataIndicationResponse(inview: DataView): ReceivedDataResponse 
             if (srcAddrMode === ApsAddressMode.NwkAndIeee) {
                 srcAddr64 = uview.getU64().toString(16).padStart(16, "0");
             }
+        } else if (srcAddrMode === ApsAddressMode.Ieee) {
+            srcAddr64 = uview.getU64().toString(16).padStart(16, "0");
+            srcAddr = srcAddr64;
         } else {
             throw new Error(`unsupported source address mode: ${srcAddrMode}`);
         }
-        //  else if (srcAddrMode === PARAM.PARAM.addressMode.IEEE_ADDR) {
-        //     srcAddr64 = uview.getU64().toString(16).padStart(16, '0');
-        //     srcAddr = srcAddr64;
-        // }
 
         const srcEndpoint = uview.getU8();
         const profileId = uview.getU16();
@@ -384,6 +383,15 @@ function parseApsDataIndicationResponse(inview: DataView): ReceivedDataResponse 
 
         const asduPayload = Buffer.from(asdu);
 
+        let zdo: ReceivedDataResponse["zdo"];
+        if (profileId === Zdo.ZDO_PROFILE_ID && (clusterId >= 0x8000 || clusterId === Zdo.ClusterId.END_DEVICE_ANNOUNCE)) {
+            try {
+                zdo = Zdo.Buffalo.readResponse(true, clusterId, asduPayload);
+            } catch (error) {
+                logger.debug(`Failed to parse ZDO response for cluster 0x${clusterId.toString(16)}: ${error}`, NS);
+            }
+        }
+
         const response: ReceivedDataResponse = {
             commandId,
             seqNr,
@@ -405,7 +413,7 @@ function parseApsDataIndicationResponse(inview: DataView): ReceivedDataResponse 
             asduPayload,
             lqi,
             rssi,
-            zdo: profileId === Zdo.ZDO_PROFILE_ID ? Zdo.Buffalo.readResponse(true, clusterId, asduPayload) : undefined,
+            zdo,
         };
 
         frameParserEvents.emit("receivedDataPayload", response);
@@ -729,7 +737,20 @@ function processFrame(frame: Uint8Array): void {
             return;
         }
 
-        // TODO(mpi): Within the timeout we should reschedule the APS-DATA.request (given that network state = connected)
+        if (status === CommandStatus.Busy) {
+            // no free request slot in the firmware: send it again shortly, within the request's timeout
+            queue.splice(i, 1);
+            const apsReq = req as ApsRequest;
+
+            if (rescheduleBusyApsRequest(apsReq, Date.now())) {
+                logger.debug(`APS-DATA.request seq: ${seqNumber} answered Busy, rescheduled (retry ${apsReq.busyRetries})`, NS);
+                return;
+            }
+
+            apsReq.reject(new Error(`Command ApsDataRequest failed with status: Busy, retried ${apsReq.busyRetries ?? 0} times until its timeout`));
+            return;
+        }
+
         // continue to reject as there will be no APS-DATA.confirm
     }
 

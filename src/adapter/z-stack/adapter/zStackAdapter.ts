@@ -58,6 +58,8 @@ export class ZStackAdapter extends Adapter {
     private supportsLED?: boolean;
     private interpanLock: boolean;
     private interpanEndpointRegistered: boolean;
+    /** False once `start` has brought the network up, except while `reset` waits for the adapter. */
+    private resetExpected: boolean;
     private waitress: Waitress<ZclWaitressPayload, ClusterWaitressMatcher>;
 
     public constructor(networkOptions: NetworkOptions, transportOptions: TransportOptions, backupPath: string, adapterOptions: AdapterOptions) {
@@ -70,6 +72,7 @@ export class ZStackAdapter extends Adapter {
         this.deviceAnnounceRouteDiscoveryDebouncers = new Map();
         this.interpanLock = false;
         this.interpanEndpointRegistered = false;
+        this.resetExpected = true;
         this.waitress = new Waitress(Adapter.zclWaitressValidator, Adapter.clusterWaitressTimeoutFormatter);
 
         this.znp.on("received", this.onZnpRecieved.bind(this));
@@ -116,7 +119,7 @@ export class ZStackAdapter extends Adapter {
             adapterOptions: this.adapterOptions,
         });
 
-        const startResult = this.adapterManager.start();
+        const startResult = await this.adapterManager.start();
 
         if (this.adapterOptions.disableLED) {
             // Wait a bit for adapter to startup, otherwise led doesn't disable (tested with CC2531)
@@ -128,10 +131,13 @@ export class ZStackAdapter extends Adapter {
             await this.znp.request(Subsystem.SYS, "stackTune", {operation: 0, value: this.adapterOptions.transmitPower});
         }
 
-        return await startResult;
+        this.resetExpected = false;
+
+        return startResult;
     }
 
     public async stop(): Promise<void> {
+        this.resetExpected = true;
         await this.znp.close();
     }
 
@@ -173,10 +179,16 @@ export class ZStackAdapter extends Adapter {
     }
 
     public async reset(type: "soft" | "hard"): Promise<void> {
-        if (type === "soft") {
-            await this.znp.request(Subsystem.SYS, "resetReq", {type: Constants.SYS.resetType.SOFT});
-        } else {
-            await this.znp.request(Subsystem.SYS, "resetReq", {type: Constants.SYS.resetType.HARD});
+        this.resetExpected = true;
+
+        try {
+            if (type === "soft") {
+                await this.znp.request(Subsystem.SYS, "resetReq", {type: Constants.SYS.resetType.SOFT});
+            } else {
+                await this.znp.request(Subsystem.SYS, "resetReq", {type: Constants.SYS.resetType.HARD});
+            }
+        } finally {
+            this.resetExpected = false;
         }
     }
 
@@ -812,6 +824,19 @@ export class ZStackAdapter extends Adapter {
      */
     private onZnpRecieved(object: ZpiObject): void {
         if (object.type !== UnpiConstants.Type.AREQ) {
+            return;
+        }
+
+        if (object.subsystem === Subsystem.SYS && object.command.name === "resetInd") {
+            // A reset the adapter reports on its own (power loss, watchdog, firmware update, restart of the radio by a network adapter)
+            // leaves it without a running network: until it is started again, every request is rejected.
+            // The connection to it may stay open, so report it as a disconnect and let the controller stop.
+            if (!this.resetExpected) {
+                this.resetExpected = true;
+                logger.error(`Adapter reset unexpectedly (reason ${object.payload.reason}), its network is no longer running`, NS);
+                this.emit("disconnected");
+            }
+
             return;
         }
 

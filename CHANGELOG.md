@@ -1,5 +1,43 @@
 # Changelog
 
+## [11.4.2](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.1...v11.4.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* Deconz: support adapter_concurrent + adapter_delay. Retry "Busy" requests ([#2000](https://github.com/Koenkk/zigbee-herdsman/issues/2000)) ([6dbd0ec](https://github.com/Koenkk/zigbee-herdsman/commit/6dbd0eca8307a67c58f9d33ae948ca92c27006c2))
+* Deconz: support IEEE source address mode and skip ZDO response parsing for incoming ZDO requests ([#1991](https://github.com/Koenkk/zigbee-herdsman/issues/1991)) ([48c6fcd](https://github.com/Koenkk/zigbee-herdsman/commit/48c6fcd956195d0ee0d9c9f179e5889498f28507))
+* **ignore:** bump the minor-patch group across 1 directory with 3 updates ([#2005](https://github.com/Koenkk/zigbee-herdsman/issues/2005)) ([70d1903](https://github.com/Koenkk/zigbee-herdsman/commit/70d19031b11a853db6e04f76712ac966ddd57421))
+* **ignore:** bump vite from 7.3.7 to 7.3.8 ([#2004](https://github.com/Koenkk/zigbee-herdsman/issues/2004)) ([ac9334b](https://github.com/Koenkk/zigbee-herdsman/commit/ac9334b56e797ca7ca0a5ce70c4512baca2d40f3))
+* Log when database save completes ([#2006](https://github.com/Koenkk/zigbee-herdsman/issues/2006)) ([bc7b92a](https://github.com/Koenkk/zigbee-herdsman/commit/bc7b92a1624c5b04d3506338dea352ec8d7a5155))
+* Z-Stack: treat an unexpected adapter reset as a disconnect ([#2001](https://github.com/Koenkk/zigbee-herdsman/issues/2001)) ([7d1be0b](https://github.com/Koenkk/zigbee-herdsman/commit/7d1be0b94d84694c3cbc07aa8bbe101c46cec1e2))
+
+## [11.4.1](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.0...v11.4.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **ignore:** bump @biomejs/biome from 2.6.9 to 2.6.10 in the minor-patch group ([#1989](https://github.com/Koenkk/zigbee-herdsman/issues/1989)) ([9ed6509](https://github.com/Koenkk/zigbee-herdsman/commit/9ed650936d1229f14932b603b5c6581d7e86901a))
+* **ignore:** bump zigbee-on-host from 0.3.3 to 0.3.4 in the minor-patch group ([#1997](https://github.com/Koenkk/zigbee-herdsman/issues/1997)) ([be294ab](https://github.com/Koenkk/zigbee-herdsman/commit/be294abe81317d2b352de7a85c843c25bb7fb740))
+* Restore node &gt;26.2 support in package.json ([#1988](https://github.com/Koenkk/zigbee-herdsman/issues/1988)) ([ed5e3bd](https://github.com/Koenkk/zigbee-herdsman/commit/ed5e3bd9cb5e981dcfbb7a3772736e884e0e6bd0))
+* Z-Stack: prevent unhandled promise rejection during start  ([#1990](https://github.com/Koenkk/zigbee-herdsman/issues/1990)) ([c734d91](https://github.com/Koenkk/zigbee-herdsman/commit/c734d91cdb5bd2275cfd2f88854dcd6214389afa))
+
+## [11.4.0](https://github.com/Koenkk/zigbee-herdsman/compare/v11.3.0...v11.4.0) (2026-12-04)
+
+
+### Features
+
+* Store discovered attributes ([#1928](https://github.com/Koenkk/zigbee-herdsman/issues/1928)) ([d80cda5](https://github.com/Koenkk/zigbee-herdsman/commit/d80cda5017ee63062e9bab9c6798058bdfec24b1))
+
+
+### Bug Fixes
+
+* Ember: Read token info size as uint32_t from EZSP v18 (EmberZNet 9.0) ([#1987](https://github.com/Koenkk/zigbee-herdsman/issues/1987)) ([a38463d](https://github.com/Koenkk/zigbee-herdsman/commit/a38463d378cdde103fae5a3e76a3415719c7fdcc))
+* **ignore:** bump cross-spawn from 7.0.6 to 7.1.2 ([#1977](https://github.com/Koenkk/zigbee-herdsman/issues/1977)) ([425687f](https://github.com/Koenkk/zigbee-herdsman/commit/425687f21785090fb63e14b5ec3ac66301f7121b))
+* **ignore:** bump the minor-patch group with 2 updates ([#1983](https://github.com/Koenkk/zigbee-herdsman/issues/1983)) ([5bfe917](https://github.com/Koenkk/zigbee-herdsman/commit/5bfe9176aa6a36179f1c44bd27295d212481e925))
+* **ignore:** update zigbee-on-host to 0.3.3 ([#1978](https://github.com/Koenkk/zigbee-herdsman/issues/1978)) ([d02a9b9](https://github.com/Koenkk/zigbee-herdsman/commit/d02a9b9061d28e9e6b2fe4569bbc559dbfe3af40))
+* Support for SONOFF Dongle-MP10 with unique productId in auto-discovery ([#1982](https://github.com/Koenkk/zigbee-herdsman/issues/1982)) ([359a9ce](https://github.com/Koenkk/zigbee-herdsman/commit/359a9ced3e7fe12c94b0462059d8637cdcc916a0))
+
 ## [11.3.0](https://github.com/Koenkk/zigbee-herdsman/compare/v11.2.5...v11.3.0) (2026-11-27)
 
 

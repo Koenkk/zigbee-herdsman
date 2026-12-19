@@ -140,10 +140,7 @@ export type GpdManufMultiClusterAttributeReport = {
 } & GpdMultiClusterAttributeReport;
 
 export type GpdAttributeReporting =
-    | GpdAttributeReport
-    | GpdManufAttributeReport
-    | GpdMultiClusterAttributeReport
-    | GpdManufMultiClusterAttributeReport;
+    GpdAttributeReport | GpdManufAttributeReport | GpdMultiClusterAttributeReport | GpdManufMultiClusterAttributeReport;
 
 export type GpdRequestAttribute = {
     options: number;
