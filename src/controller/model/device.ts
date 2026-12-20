@@ -1052,7 +1052,7 @@ export class Device extends Entity<ControllerEventMap> {
 
         for (let attempt = 0; attempt < 2; attempt++) {
             try {
-                await this.updateActiveEndpoints();
+                await this.updateActiveEndpoints(ignoreCache);
                 gotActiveEndpoints = true;
                 break;
             } catch (error) {
@@ -1065,6 +1065,10 @@ export class Device extends Entity<ControllerEventMap> {
         }
 
         logger.debug(`Interview - got active endpoints for device '${this.ieeeAddr}'`, NS);
+
+        if (ignoreCache) {
+            this.meta = {};
+        }
 
         const coordinator = Device.byType("Coordinator")[0];
         const genBasicAttrs = new Set(INTERVIEW_GENBASIC_ATTRIBUTES);
@@ -1215,7 +1219,7 @@ export class Device extends Entity<ControllerEventMap> {
         }
     }
 
-    public async updateActiveEndpoints(): Promise<void> {
+    public async updateActiveEndpoints(ignoreCache = false): Promise<void> {
         const clusterId = Zdo.ClusterId.ACTIVE_ENDPOINTS_REQUEST;
         const zdoPayload = Zdo.Buffalo.buildRequest(Entity.adapter.hasZdoMessageOverhead, clusterId, this.networkAddress);
 
@@ -1226,6 +1230,9 @@ export class Device extends Entity<ControllerEventMap> {
         }
 
         const activeEndpoints = response[1];
+        if (ignoreCache) {
+            this._endpoints = [];
+        }
 
         // Make sure that the endpoint are sorted.
         activeEndpoints.endpointList.sort((a, b) => a - b);
