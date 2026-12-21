@@ -121,7 +121,7 @@ export class Database {
         fs.fsyncSync(fd);
         fs.closeSync(fd);
         fs.renameSync(tmpPath, this.path);
-        logger.debug(`Saved database to '${this.path}' (${this.entries.size} entries, ${Math.round(performance.now() - startTime)}ms)`, NS);
+        logger.info(() => `Saved database to '${this.path}' (${this.entries.size} entries, ${Math.round(performance.now() - startTime)}ms)`, NS);
     }
 
     public clear(): void {
