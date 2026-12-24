@@ -1,5 +1,14 @@
 # Changelog
 
+## [11.4.3](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.2...v11.4.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **ignore:** bump the minor-patch group with 2 updates ([#2014](https://github.com/Koenkk/zigbee-herdsman/issues/2014)) ([d73d712](https://github.com/Koenkk/zigbee-herdsman/commit/d73d7127a1c881f28fa96b25452bfd4c01bd2851))
+* Log database save completion at info level ([3e44430](https://github.com/Koenkk/zigbee-herdsman/commit/3e4443067b91b86e8e4f13fd27ed6bc112585f7a))
+* Treat null and undefined manufacturer code as the same configured reporting ([#1976](https://github.com/Koenkk/zigbee-herdsman/issues/1976)) ([f69073f](https://github.com/Koenkk/zigbee-herdsman/commit/f69073f464e39e7e4506106c5db52da57c37e93b))
+
 ## [11.4.2](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.1...v11.4.2) (2026-12-18)
 
 
