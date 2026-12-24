@@ -503,6 +503,8 @@ export class Ezsp extends EventEmitter<EmberEzspEventMap> {
     private async sendCommand(sendBuffalo: EzspBuffalo): Promise<EzspStatus> {
         if (!this.checkConnection()) {
             logger.debug("[SEND COMMAND] NOT CONNECTED", NS);
+            // ASH layer can lose its connection without a `fatalError` reaching this layer, make sure it does not stay silent
+            this.emit("ncpNeedsResetAndInit", EzspStatus.NOT_CONNECTED);
             return EzspStatus.NOT_CONNECTED;
         }
 

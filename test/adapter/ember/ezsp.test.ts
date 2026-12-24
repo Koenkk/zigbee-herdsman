@@ -259,7 +259,11 @@ describe("Ember Ezsp Layer", () => {
         // mimic error that doesn't trigger FATAL_ERROR event
         await ezsp.ash.stop();
 
+        const emitSpy = vi.spyOn(ezsp, "emit");
+
         await expect(ezsp.ezspVersion(13)).rejects.toThrow(EzspStatus[EzspStatus.NOT_CONNECTED]);
+        // https://github.com/Koenkk/zigbee2mqtt/issues/33937
+        expect(emitSpy).toHaveBeenCalledWith("ncpNeedsResetAndInit", EzspStatus.NOT_CONNECTED);
     });
 
     describe("When connected", () => {
