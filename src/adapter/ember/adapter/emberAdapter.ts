@@ -16,6 +16,8 @@ import {WORKAROUND_JOIN_MANUF_IEEE_PREFIX_TO_CODE} from "../../const";
 import type {DeviceJoinedPayload, DeviceLeavePayload, ZclPayload} from "../../events";
 import {readBackup} from "../../utils";
 import {
+    APS_ENCRYPTION_OVERHEAD,
+    APS_FRAGMENTATION_OVERHEAD,
     EMBER_HIGH_RAM_CONCENTRATOR,
     EMBER_LOW_RAM_CONCENTRATOR,
     EMBER_MIN_BROADCAST_ADDRESS,
@@ -23,6 +25,7 @@ import {
     INVALID_RADIO_CHANNEL,
     LONG_DEST_FRAME_CONTROL,
     MAC_ACK_REQUIRED,
+    MAXIMUM_APS_PAYLOAD_LENGTH,
     MAXIMUM_INTERPAN_LENGTH,
     SECURITY_LEVEL_Z3,
     SHORT_DEST_FRAME_CONTROL,
@@ -128,6 +131,20 @@ const BROADCAST_NETWORK_KEY_SWITCH_WAIT_TIME = 15000;
 const QUEUE_MAX_SEND_ATTEMPTS = 3;
 const QUEUE_BUSY_DEFER_MSEC = 500;
 const QUEUE_NETWORK_DOWN_DEFER_MSEC = 1500;
+
+/**
+ * Number of APS fragments sent before waiting for their acknowledgement.
+ * Host-side fragmentation sends one fragment at a time and waits for its `ezspMessageSentHandler`.
+ */
+const FRAGMENT_WINDOW_SIZE = 1;
+/** Max time to wait for `ezspMessageSentHandler` of a single APS fragment (APS ACK, with stack retries). */
+const FRAGMENT_SENT_TIMEOUT = 10000;
+/** Fragment size reduction when the stack still rejects a fragment as too long (e.g. source route overhead). */
+const FRAGMENT_LENGTH_STEP = 8;
+/** Below this, give up on fragmenting (would be too many fragments for no reason). */
+const FRAGMENT_MIN_LENGTH = 32;
+/** APS fragmentation is limited to 255 fragments (block number is a single byte). */
+const FRAGMENT_MAX_COUNT = 0xff;
 
 type StackConfig = {
     CONCENTRATOR_RAM_TYPE: "high" | "low";
@@ -248,6 +265,10 @@ export class EmberAdapter extends Adapter {
      */
     private networkCache: NetworkCache;
     private multicastTable: EmberMulticastId[];
+    /** Pending APS fragments, by message tag, waiting for their `ezspMessageSentHandler`. */
+    private readonly fragmentSentWaiters = new Map<number, (status: SLStatus) => void>();
+    /** `ezspMessageSentHandler` statuses for APS fragments that arrived before their waiter was registered (with arrival time). */
+    private readonly fragmentSentEarly = new Map<number, [status: SLStatus, time: number]>();
 
     constructor(
         networkOptions: TsType.NetworkOptions,
@@ -442,6 +463,29 @@ export class EmberAdapter extends Adapter {
         apsFrame: EmberApsFrame,
         messageTag: number,
     ): Promise<void> {
+        if (apsFrame.options & EmberApsOption.FRAGMENT) {
+            // host-side APS fragmentation, see `sendFragmented`
+            const waiter = this.fragmentSentWaiters.get(messageTag);
+
+            if (waiter) {
+                this.fragmentSentWaiters.delete(messageTag);
+                waiter(status);
+            } else {
+                const now = Date.now();
+
+                // drop stale entries (message tags wrap around)
+                for (const [tag, [, time]] of this.fragmentSentEarly) {
+                    if (now - time > FRAGMENT_SENT_TIMEOUT) {
+                        this.fragmentSentEarly.delete(tag);
+                    }
+                }
+
+                this.fragmentSentEarly.set(messageTag, [status, now]);
+            }
+
+            return;
+        }
+
         switch (status) {
             case SLStatus.ZIGBEE_DELIVERY_FAILED: {
                 logger.debug(
@@ -687,6 +731,8 @@ export class EmberAdapter extends Adapter {
         /** Max hops should be 2 * nwkMaxDepth, where nwkMaxDepth is 15 (STACK_PROFILE_ZIGBEE_PRO) */
         await this.emberSetEzspConfigValue(EzspConfigId.MAX_HOPS, 30);
         await this.emberSetEzspConfigValue(EzspConfigId.SUPPORTED_NETWORKS, 1);
+        /** host-side APS fragmentation (`sendFragmented`) sends one fragment at a time */
+        await this.emberSetEzspConfigValue(EzspConfigId.FRAGMENT_WINDOW_SIZE, FRAGMENT_WINDOW_SIZE);
         // allow other devices to modify the binding table
         await this.emberSetEzspPolicy(
             EzspPolicyId.BINDING_MODIFICATION_POLICY,
@@ -1942,6 +1988,149 @@ export class EmberAdapter extends Adapter {
         }
     }
 
+    //---- APS fragmentation (host-side, unicast only)
+
+    /**
+     * Send a unicast that does not fit in a single APS frame as APS fragments.
+     *
+     * EmberZNet leaves fragmentation to the host: each fragment is sent with `EmberApsOption.FRAGMENT`,
+     * `apsFrame.groupId` holds the fragment count (high byte) and the fragment index (low byte),
+     * and all fragments reuse the APS sequence the stack assigned to the first one.
+     * With a window size of 1, the next fragment is sent once the previous one was acknowledged (`ezspMessageSentHandler`).
+     *
+     * If the stack still rejects a fragment as too long (e.g. source route overhead), the fragment size is reduced
+     * and the whole message is sent again.
+     *
+     * NOTE: Must be called from within the request queue.
+     *
+     * @param ieeeAddr For logging
+     * @param networkAddress Destination
+     * @param apsFrame [IN/OUT] APS frame of the message, `sequence` is set to the one used by the fragments
+     * @param data Full message (e.g. ZCL frame)
+     * @returns OK once all fragments were acknowledged, else the status that stopped the transfer
+     */
+    private async sendFragmented(ieeeAddr: string, networkAddress: number, apsFrame: EmberApsFrame, data: Buffer): Promise<SLStatus> {
+        const options = apsFrame.options | EmberApsOption.FRAGMENT | EmberApsOption.RETRY;
+        let fragmentLength =
+            MAXIMUM_APS_PAYLOAD_LENGTH - APS_FRAGMENTATION_OVERHEAD - (options & EmberApsOption.ENCRYPTION ? APS_ENCRYPTION_OVERHEAD : 0);
+        let status: SLStatus = SLStatus.MESSAGE_TOO_LONG;
+
+        while (status === SLStatus.MESSAGE_TOO_LONG && fragmentLength >= FRAGMENT_MIN_LENGTH) {
+            const count = Math.ceil(data.length / fragmentLength);
+
+            if (count > FRAGMENT_MAX_COUNT) {
+                break;
+            }
+
+            let sequence = 0;
+
+            for (let index = 0; index < count; index++) {
+                apsFrame.options = options;
+                apsFrame.groupId = (count << 8) | index;
+                // set by stack for the first fragment, must be reused by the others
+                apsFrame.sequence = sequence;
+
+                const fragment = data.subarray(index * fragmentLength, (index + 1) * fragmentLength);
+
+                logger.debug(
+                    () => `~~~> [ZCL FRAGMENT ${index + 1}/${count} to=${ieeeAddr}:${networkAddress} length=${fragment.length}/${data.length}]`,
+                    NS,
+                );
+
+                status = await this.sendFragment(networkAddress, apsFrame, fragment);
+
+                if (status !== SLStatus.OK) {
+                    logger.debug(
+                        `~x~> [ZCL FRAGMENT ${index + 1}/${count} to=${ieeeAddr}:${networkAddress}] Failed with status=${SLStatus[status]}.`,
+                        NS,
+                    );
+                    break;
+                }
+
+                sequence = apsFrame.sequence;
+            }
+
+            fragmentLength -= FRAGMENT_LENGTH_STEP;
+        }
+
+        return status;
+    }
+
+    /**
+     * Send a single APS fragment and wait for its `ezspMessageSentHandler`.
+     * Retries the send when the stack is busy, like regular requests.
+     */
+    private async sendFragment(networkAddress: number, apsFrame: EmberApsFrame, fragment: Buffer): Promise<SLStatus> {
+        let status: SLStatus = SLStatus.FAIL;
+
+        for (let i = 1; i <= QUEUE_MAX_SEND_ATTEMPTS; i++) {
+            let messageTag = 0;
+
+            try {
+                [status, messageTag] = await this.ezsp.send(
+                    EmberOutgoingMessageType.DIRECT,
+                    networkAddress,
+                    apsFrame,
+                    fragment,
+                    0, // alias
+                    0, // alias seq
+                );
+            } catch (error) {
+                status = SLStatus.FAIL;
+
+                if (error instanceof EzspError) {
+                    if (error.code === EzspStatus.NO_TX_SPACE) {
+                        status = SLStatus.BUSY;
+                    } else if (error.code === EzspStatus.NOT_CONNECTED) {
+                        status = SLStatus.NETWORK_DOWN;
+                    }
+                }
+            }
+
+            if (status === SLStatus.OK) {
+                return await this.waitForFragmentSent(messageTag);
+            }
+
+            if (status === SLStatus.ZIGBEE_MAX_MESSAGE_LIMIT_REACHED || status === SLStatus.BUSY) {
+                await wait(QUEUE_BUSY_DEFER_MSEC);
+            } else if (status === SLStatus.NETWORK_DOWN) {
+                await wait(QUEUE_NETWORK_DOWN_DEFER_MSEC);
+            } else {
+                break;
+            }
+        }
+
+        return status;
+    }
+
+    /**
+     * Wait for the `ezspMessageSentHandler` of an APS fragment.
+     * @returns The status reported by the stack, TIMEOUT if none received in time.
+     */
+    private async waitForFragmentSent(messageTag: number): Promise<SLStatus> {
+        const early = this.fragmentSentEarly.get(messageTag);
+
+        if (early !== undefined) {
+            this.fragmentSentEarly.delete(messageTag);
+
+            if (Date.now() - early[1] <= FRAGMENT_SENT_TIMEOUT) {
+                return early[0];
+            }
+        }
+
+        return await new Promise<SLStatus>((resolve) => {
+            const timeout = setTimeout(() => {
+                this.fragmentSentWaiters.delete(messageTag);
+                resolve(SLStatus.TIMEOUT);
+            }, FRAGMENT_SENT_TIMEOUT);
+
+            this.fragmentSentWaiters.set(messageTag, (status) => {
+                clearTimeout(timeout);
+                resolve(status);
+            });
+        });
+    }
+
     //---- ZCL
 
     // queued, non-InterPAN
@@ -2021,6 +2210,11 @@ export class EmberAdapter extends Adapter {
                             }
                         }
                     }
+                }
+
+                // too long for a single APS frame, send it as APS fragments instead
+                if (status === SLStatus.MESSAGE_TOO_LONG) {
+                    status = await this.sendFragmented(ieeeAddr, networkAddress, apsFrame, data);
                 }
 
                 // `else if` order matters
