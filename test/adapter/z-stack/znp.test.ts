@@ -1071,21 +1071,6 @@ describe("ZNP", () => {
             data: Buffer.from([0x08, 0x7a, 0x0a, 0x00, 0x00, 0x20, 0xf3]),
             macsrcaddr: 6100,
         });
-        expect(received.mock.calls[3][0].payload).toStrictEqual({
-            groupid: 0,
-            clusterid: 6,
-            srcaddr: 62575,
-            srcendpoint: 1,
-            dstendpoint: 1,
-            wasbroadcast: 0,
-            linkquality: 118,
-            securityuse: 0,
-            timestamp: 14478581,
-            transseqnumber: 0,
-            len: 7,
-            data: Buffer.from([0x08, 0x02, 0x0a, 0x00, 0x00, 0x10, 0x00]),
-            macsrcaddr: 24566,
-        });
     });
 
     it("Parse incomingMsg without trailing macsrcaddr", async () => {

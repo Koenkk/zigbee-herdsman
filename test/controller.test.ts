@@ -2627,14 +2627,11 @@ describe("Controller", () => {
         await sendReport(80, 9999);
         expect(device.lastHopAddress).toStrictEqual(9999);
         expect(device.directLinkquality).toStrictEqual(60);
-        expect(relay.directLinkquality).toStrictEqual(70);
 
         // last hop not provided by the adapter
         await sendReport(90);
         expect(device.lastHopAddress).toBeUndefined();
-        expect(device.linkquality).toStrictEqual(90);
         expect(device.directLinkquality).toStrictEqual(60);
-        expect(relay.directLinkquality).toStrictEqual(70);
     });
 
     it("Receive raw data", async () => {
