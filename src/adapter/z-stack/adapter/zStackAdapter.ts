@@ -1000,6 +1000,7 @@ export class ZStackAdapter extends Adapter {
                             groupID: object.payload.groupid,
                             wasBroadcast: object.payload.wasbroadcast === 1,
                             destinationEndpoint: object.payload.dstendpoint,
+                            lastHopAddress: object.payload.macsrcaddr,
                         };
 
                         if (payload.header !== undefined) {

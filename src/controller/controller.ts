@@ -1035,6 +1035,16 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         }
 
         device.linkquality = payload.linkquality;
+        device.lastHopAddress = device.type === "GreenPower" ? undefined : payload.lastHopAddress;
+
+        if (device.lastHopAddress !== undefined) {
+            const lastHop = device.lastHopAddress === device.networkAddress ? device : Device.byNetworkAddress(device.lastHopAddress);
+
+            if (lastHop) {
+                lastHop.directLinkquality = payload.linkquality;
+            }
+        }
+
         let endpoint = device.getEndpoint(payload.endpoint);
 
         if (!endpoint) {
