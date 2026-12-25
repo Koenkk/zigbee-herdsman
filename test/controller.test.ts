@@ -2587,7 +2587,7 @@ describe("Controller", () => {
         expect(controller.getDeviceByIeeeAddr("0x129")!.linkquality).toEqual(50);
     });
 
-    it("Tracks last hop and direct linkquality", async () => {
+    it("Receive zclData tracks last hop and direct linkquality", async () => {
         const buffer = Buffer.from([24, 169, 10, 0, 0, 24, 1]);
         const sendReport = async (linkquality: number, lastHopAddress?: number): Promise<void> => {
             await mockAdapterEvents.zclPayload({

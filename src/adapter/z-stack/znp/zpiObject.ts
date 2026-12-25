@@ -114,7 +114,7 @@ export class ZpiObject<T extends ZpiObjectType = "Response"> {
         const result: ZpiObjectPayload = {};
 
         for (const parameter of parameters) {
-            if (parameter.optional && buffer.length - buffalo.getPosition() < 2) {
+            if (parameter.optional && !buffalo.isMore()) {
                 break;
             }
 

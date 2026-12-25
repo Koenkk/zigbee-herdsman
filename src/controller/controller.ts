@@ -1023,7 +1023,7 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         logger.debug(
             `Received payload: clusterID=${payload.clusterID}, address=${payload.address}, groupID=${payload.groupID}, ` +
                 `endpoint=${payload.endpoint}, destinationEndpoint=${payload.destinationEndpoint}, wasBroadcast=${payload.wasBroadcast}, ` +
-                `linkQuality=${payload.linkquality}, frame=${frame?.toString()}`,
+                `linkQuality=${payload.linkquality}, lastHopAddress=${payload.lastHopAddress}, frame=${frame?.toString()}`,
             NS,
         );
 
