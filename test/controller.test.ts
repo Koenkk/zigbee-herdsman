@@ -2589,9 +2589,9 @@ describe("Controller", () => {
 
     it("Receive zclData tracks last hop and direct linkquality", async () => {
         const buffer = Buffer.from([24, 169, 10, 0, 0, 24, 1]);
-        const sendReport = async (linkquality: number, lastHopAddress?: number): Promise<void> => {
+        const sendReport = async (linkquality: number, lastHopAddress?: number, wasBroadcast = false): Promise<void> => {
             await mockAdapterEvents.zclPayload({
-                wasBroadcast: false,
+                wasBroadcast,
                 address: 129,
                 clusterID: Zcl.Clusters.msOccupancySensing.ID,
                 data: buffer,
@@ -2622,6 +2622,12 @@ describe("Controller", () => {
         expect(device.directLinkquality).toStrictEqual(60);
         expect(relay.lastHopAddress).toBeUndefined();
         expect(relay.directLinkquality).toStrictEqual(70);
+
+        // broadcast
+        await sendReport(10, 129, true);
+        expect(device.linkquality).toStrictEqual(10);
+        expect(device.lastHopAddress).toStrictEqual(128);
+        expect(device.directLinkquality).toStrictEqual(60);
 
         // last hop is not a known device
         await sendReport(80, 9999);
