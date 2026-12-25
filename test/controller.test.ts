@@ -2587,6 +2587,59 @@ describe("Controller", () => {
         expect(controller.getDeviceByIeeeAddr("0x129")!.linkquality).toEqual(50);
     });
 
+    it("Receive zclData tracks last hop and direct linkquality", async () => {
+        const buffer = Buffer.from([24, 169, 10, 0, 0, 24, 1]);
+        const sendReport = async (linkquality: number, lastHopAddress?: number, wasBroadcast = false): Promise<void> => {
+            await mockAdapterEvents.zclPayload({
+                wasBroadcast,
+                address: 129,
+                clusterID: Zcl.Clusters.msOccupancySensing.ID,
+                data: buffer,
+                header: Zcl.Header.fromBuffer(buffer),
+                endpoint: 1,
+                linkquality,
+                groupID: 1,
+                lastHopAddress,
+            });
+        };
+        await controller.start();
+        await mockAdapterEvents.deviceJoined({networkAddress: 128, ieeeAddr: "0x128"});
+        await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+        const relay = controller.getDeviceByIeeeAddr("0x128")!;
+        const device = controller.getDeviceByIeeeAddr("0x129")!;
+        expect(device.lastHopAddress).toBeUndefined();
+        expect(device.directLinkquality).toBeUndefined();
+
+        // direct
+        await sendReport(60, 129);
+        expect(device.lastHopAddress).toStrictEqual(129);
+        expect(device.directLinkquality).toStrictEqual(60);
+        expect(relay.directLinkquality).toBeUndefined();
+
+        // routed
+        await sendReport(70, 128);
+        expect(device.lastHopAddress).toStrictEqual(128);
+        expect(device.directLinkquality).toStrictEqual(60);
+        expect(relay.lastHopAddress).toBeUndefined();
+        expect(relay.directLinkquality).toStrictEqual(70);
+
+        // broadcast
+        await sendReport(10, 129, true);
+        expect(device.linkquality).toStrictEqual(10);
+        expect(device.lastHopAddress).toStrictEqual(128);
+        expect(device.directLinkquality).toStrictEqual(60);
+
+        // last hop is not a known device
+        await sendReport(80, 9999);
+        expect(device.lastHopAddress).toStrictEqual(9999);
+        expect(device.directLinkquality).toStrictEqual(60);
+
+        // last hop not provided by the adapter
+        await sendReport(90);
+        expect(device.lastHopAddress).toBeUndefined();
+        expect(device.directLinkquality).toStrictEqual(60);
+    });
+
     it("Receive raw data", async () => {
         await controller.start();
         mocksendZclFrameToAll.mockClear();
@@ -8040,6 +8093,7 @@ describe("Controller", () => {
             endpoint: ZSpec.GP_ENDPOINT,
             linkquality: 50,
             groupID: 0,
+            lastHopAddress: 53934,
         });
 
         expect(mockLogger.info).toHaveBeenCalledWith(
@@ -8055,6 +8109,8 @@ describe("Controller", () => {
 
         expect(gpDevice).toBeDefined();
         expect(gpDevice.type).toStrictEqual("GreenPower");
+        expect(gpDevice.lastHopAddress).toBeUndefined();
+        expect(controller.getDeviceByIeeeAddr("0x129")!.directLinkquality).toBeUndefined();
         expect(mockLogger.error).toHaveBeenCalledTimes(0);
     });
 

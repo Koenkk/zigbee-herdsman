@@ -1001,6 +1001,7 @@ const Definition: {
                 {name: "transseqnumber", parameterType: ParameterType.UINT8},
                 {name: "len", parameterType: ParameterType.UINT8},
                 {name: "data", parameterType: ParameterType.BUFFER},
+                {name: "macsrcaddr", parameterType: ParameterType.UINT16, optional: true},
             ],
         },
         {
@@ -1022,6 +1023,7 @@ const Definition: {
                 {name: "transseqnumber", parameterType: ParameterType.UINT8},
                 {name: "len", parameterType: ParameterType.UINT16},
                 {name: "data", parameterType: ParameterType.BUFFER},
+                {name: "macsrcaddr", parameterType: ParameterType.UINT16, optional: true},
             ],
         },
         {
