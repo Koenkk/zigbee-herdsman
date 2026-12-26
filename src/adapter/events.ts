@@ -18,4 +18,5 @@ export interface ZclPayload {
     groupID: number;
     wasBroadcast: boolean;
     destinationEndpoint: number;
+    gpProcessed?: boolean;
 }

@@ -1,7 +1,7 @@
 import {MockBinding, type MockPortBinding} from "@serialport/binding-mock";
 import type {MockInstance} from "vitest";
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from "vitest";
-import {EzspStatus} from "../../../src/adapter/ember/enums";
+import {EmberGPStatus, EmberGpApplicationId, EmberGpKeyType, EmberGpSecurityLevel, EzspStatus} from "../../../src/adapter/ember/enums";
 import {Ezsp} from "../../../src/adapter/ember/ezsp/ezsp";
 import {AdapterTransport} from "../../../src/adapter/transport";
 import {
@@ -260,6 +260,40 @@ describe("Ember Ezsp Layer", () => {
         await ezsp.ash.stop();
 
         await expect(ezsp.ezspVersion(13)).rejects.toThrow(EzspStatus[EzspStatus.NOT_CONNECTED]);
+    });
+
+    it.each([EmberGPStatus.UNPROCESSED, EmberGPStatus.OK])("Emits greenPowerMessage for GPDF with GP status %s", (status) => {
+        const emitSpy = vi.spyOn(ezsp, "emit");
+
+        ezsp.ezspGpepIncomingMessageHandler(
+            status,
+            200,
+            28,
+            {applicationId: EmberGpApplicationId.SOURCE_ID, sourceId: 0x12345678, endpoint: 0},
+            EmberGpSecurityLevel.FC_MIC_ENCRYPTED,
+            EmberGpKeyType.GPD_OOB,
+            false,
+            0,
+            2332,
+            0x8c,
+            0,
+            0xff,
+            Buffer.from([0x3b]),
+            {
+                senderShortId: 0x5678,
+                senderLongId: "0x0000000000000000",
+                bindingIndex: 0xff,
+                addressIndex: 0xff,
+                lastHopLqi: 214,
+                lastHopRssi: -60,
+                lastHopTimestamp: 0,
+            },
+        );
+
+        const messageContents = Buffer.from("011c00c004785634121c0900008c013b", "hex");
+
+        expect(emitSpy).toHaveBeenCalledTimes(1);
+        expect(emitSpy).toHaveBeenCalledWith("greenPowerMessage", status, 214, 0x5678, messageContents);
     });
 
     describe("When connected", () => {
