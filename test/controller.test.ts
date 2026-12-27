@@ -10059,6 +10059,8 @@ describe("Controller", () => {
         await controller.start();
         await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
         const endpoint = controller.getDeviceByIeeeAddr("0x129")!.getEndpoint(1)!;
+        endpoint.clusters.genPowerCfg = {attributes: {mainsFrequency: 50}, attributeList: {}};
+        endpoint.clusters.genGroups = {attributes: {nameSupport: 1}, attributeList: {}};
         endpoint.addBinding(Zcl.Clusters.genOnOff.ID, 1);
         endpoint.addBinding(Zcl.Clusters.genPowerCfg.ID, 1);
         endpoint.addBinding(Zcl.Clusters.genIdentify.ID, 1);
@@ -10093,6 +10095,7 @@ describe("Controller", () => {
 
         expect(endpoint.binds.map((bind) => bind.cluster.ID)).toStrictEqual([Zcl.Clusters.genOnOff.ID, Zcl.Clusters.genPowerCfg.ID]);
         expect(endpoint.configuredReportings.map((reporting) => reporting.cluster.ID)).toStrictEqual([Zcl.Clusters.genPowerCfg.ID]);
+        expect(Object.keys(endpoint.clusters)).toStrictEqual(["genPowerCfg"]);
     });
 
     it("Node Descriptor on R21 device", async () => {

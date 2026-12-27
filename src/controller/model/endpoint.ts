@@ -748,6 +748,9 @@ export class Endpoint extends ZigbeeEntity {
         this.outputClusters = simpleDescriptor.outClusterList;
         this._binds = this._binds.filter((bind) => this.inputClusters.includes(bind.cluster) || this.outputClusters.includes(bind.cluster));
         this._configuredReportings = this._configuredReportings.filter((reporting) => this.inputClusters.includes(reporting.cluster));
+
+        const activeClusterNames = new Set([...this.getInputClusters(), ...this.getOutputClusters()].map((cluster) => cluster.name));
+        this.clusters = Object.fromEntries(Object.entries(this.clusters).filter(([cluster]) => activeClusterNames.has(cluster)));
     }
 
     public hasBind(clusterId: number, target: Endpoint | Group): boolean {
