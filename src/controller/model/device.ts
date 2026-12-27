@@ -317,12 +317,6 @@ export class Device extends Entity<ControllerEventMap> {
         }
     }
 
-    public resetCachedData(): void {
-        for (const endpoint of this._endpoints) {
-            endpoint.resetCachedData();
-        }
-    }
-
     public createEndpoint(id: number): Endpoint {
         if (this.getEndpoint(id)) {
             throw new Error(`Device '${this.ieeeAddr}' already has an endpoint '${id}'`);
@@ -1072,14 +1066,13 @@ export class Device extends Entity<ControllerEventMap> {
 
         logger.debug(`Interview - got active endpoints for device '${this.ieeeAddr}'`, NS);
 
-        if (ignoreCache) {
-            this.resetCachedData();
-        }
-
         const coordinator = Device.byType("Coordinator")[0];
         const genBasicAttrs = new Set(INTERVIEW_GENBASIC_ATTRIBUTES);
 
         for (const endpoint of this._endpoints) {
+            if (ignoreCache) {
+                endpoint.clusters = {};
+            }
             await endpoint.updateSimpleDescriptor();
             logger.debug(`Interview - got simple descriptor for endpoint '${endpoint.ID}' device '${this.ieeeAddr}'`, NS);
 

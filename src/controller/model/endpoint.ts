@@ -117,7 +117,7 @@ export class Endpoint extends ZigbeeEntity {
     public profileID?: number;
     // biome-ignore lint/style/useNamingConvention: cross-repo impact
     public readonly ID: number;
-    public readonly clusters: Clusters;
+    public clusters: Clusters;
     public deviceIeeeAddress: string;
     public deviceNetworkAddress: number;
     private _binds: BindInternal[];
@@ -325,12 +325,6 @@ export class Endpoint extends ZigbeeEntity {
 
         for (const attribute in list) {
             this.clusters[cluster.name].attributes[attribute] = list[attribute];
-        }
-    }
-
-    public resetCachedData(): void {
-        for (const cluster of Object.keys(this.clusters)) {
-            delete this.clusters[cluster];
         }
     }
 
