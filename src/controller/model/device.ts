@@ -1236,6 +1236,7 @@ export class Device extends Entity<ControllerEventMap> {
         }
 
         const activeEndpoints = response[1];
+
         // Make sure that the endpoint are sorted.
         activeEndpoints.endpointList.sort((a, b) => a - b);
         for (const endpoint of activeEndpoints.endpointList) {
