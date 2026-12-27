@@ -328,6 +328,12 @@ export class Endpoint extends ZigbeeEntity {
         }
     }
 
+    public resetCachedData(): void {
+        for (const cluster of Object.keys(this.clusters)) {
+            delete this.clusters[cluster];
+        }
+    }
+
     public saveClusterAttributeDiscovery(clusterKey: number | string, attrInfos: Array<{attrId: number; dataType: number; access?: number}>): void {
         if (attrInfos.length === 0) {
             return;
@@ -746,6 +752,8 @@ export class Endpoint extends ZigbeeEntity {
         this.deviceID = simpleDescriptor.deviceId;
         this.inputClusters = simpleDescriptor.inClusterList;
         this.outputClusters = simpleDescriptor.outClusterList;
+        this._binds = this._binds.filter((bind) => this.inputClusters.includes(bind.cluster) || this.outputClusters.includes(bind.cluster));
+        this._configuredReportings = this._configuredReportings.filter((reporting) => this.inputClusters.includes(reporting.cluster));
     }
 
     public hasBind(clusterId: number, target: Endpoint | Group): boolean {

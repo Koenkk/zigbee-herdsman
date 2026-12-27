@@ -10055,6 +10055,71 @@ describe("Controller", () => {
         expect(mockAdapterSendZdo).toHaveBeenCalledTimes(1);
     });
 
+    it("Endpoint cache reset clears attribute cache only", async () => {
+        await controller.start();
+        await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+        const endpoint = controller.getDeviceByIeeeAddr("0x129")!.getEndpoint(1)!;
+        endpoint.clusters.genOnOff = {attributes: {onOff: 1}, attributeList: {onOff: {type: Zcl.DataType.BOOLEAN}}};
+        endpoint.addBinding(Zcl.Clusters.genOnOff.ID, 1);
+        endpoint.saveClusterAttributeReportConfig(Zcl.Clusters.genPowerCfg.ID, undefined, [
+            {
+                status: Zcl.Status.SUCCESS,
+                direction: Zcl.Direction.CLIENT_TO_SERVER,
+                attrId: Zcl.Clusters.genPowerCfg.attributes.mainsFrequency.ID,
+                dataType: Zcl.DataType.UINT8,
+                minRepIntval: 1,
+                maxRepIntval: 10,
+                repChange: 1,
+            },
+        ]);
+
+        endpoint.resetCachedData();
+
+        expect(endpoint.clusters).toStrictEqual({});
+        expect(endpoint.binds.map((bind) => bind.cluster.ID)).toStrictEqual([Zcl.Clusters.genOnOff.ID]);
+        expect(endpoint.configuredReportings.map((reporting) => reporting.cluster.ID)).toStrictEqual([Zcl.Clusters.genPowerCfg.ID]);
+    });
+
+    it("Endpoint simple descriptor prunes bind/reporting entries for removed clusters", async () => {
+        await controller.start();
+        await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+        const endpoint = controller.getDeviceByIeeeAddr("0x129")!.getEndpoint(1)!;
+        endpoint.addBinding(Zcl.Clusters.genOnOff.ID, 1);
+        endpoint.addBinding(Zcl.Clusters.genPowerCfg.ID, 1);
+        endpoint.addBinding(Zcl.Clusters.genIdentify.ID, 1);
+        endpoint.saveClusterAttributeReportConfig(Zcl.Clusters.genPowerCfg.ID, undefined, [
+            {
+                status: Zcl.Status.SUCCESS,
+                direction: Zcl.Direction.CLIENT_TO_SERVER,
+                attrId: Zcl.Clusters.genPowerCfg.attributes.mainsFrequency.ID,
+                dataType: Zcl.DataType.UINT8,
+                minRepIntval: 1,
+                maxRepIntval: 10,
+                repChange: 1,
+            },
+        ]);
+        endpoint.saveClusterAttributeReportConfig(Zcl.Clusters.genGroups.ID, undefined, [
+            {
+                status: Zcl.Status.SUCCESS,
+                direction: Zcl.Direction.CLIENT_TO_SERVER,
+                attrId: Zcl.Clusters.genGroups.attributes.nameSupport.ID,
+                dataType: Zcl.DataType.BITMAP8,
+                minRepIntval: 1,
+                maxRepIntval: 10,
+                repChange: 1,
+            },
+        ]);
+        mockAdapterSendZdo.mockResolvedValueOnce([
+            Zdo.Status.SUCCESS,
+            {nwkAddress: 129, length: 14, endpoint: 1, profileId: 99, deviceId: 5, deviceVersion: 1, inClusterList: [1, 5], outClusterList: [2, 6]},
+        ]);
+
+        await endpoint.updateSimpleDescriptor();
+
+        expect(endpoint.binds.map((bind) => bind.cluster.ID)).toStrictEqual([Zcl.Clusters.genOnOff.ID, Zcl.Clusters.genPowerCfg.ID]);
+        expect(endpoint.configuredReportings.map((reporting) => reporting.cluster.ID)).toStrictEqual([Zcl.Clusters.genPowerCfg.ID]);
+    });
+
     it("Node Descriptor on R21 device", async () => {
         await controller.start();
         await mockAdapterEvents.deviceJoined({networkAddress: 162, ieeeAddr: "0x162"});
