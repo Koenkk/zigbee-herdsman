@@ -704,16 +704,22 @@ export class BuffaloZcl extends Buffalo {
 
         // XXX: doesn't work if buffer has more unrelated fields after this one
         while (this.isMore()) {
-            try {
-                const dp = this.readUInt8();
-                const datatype = this.readUInt8();
-                const len_hi = this.readUInt8();
-                const len_lo = this.readUInt8();
-                const data = this.readBuffer(len_lo + (len_hi << 8));
-                value.push({dp, datatype, data});
-            } catch {
-                break;
+            if (this.buffer.length - this.position < 4) {
+                throw new Error("Incomplete Tuya datapoint header");
             }
+
+            const dp = this.readUInt8();
+            const datatype = this.readUInt8();
+            const len_hi = this.readUInt8();
+            const len_lo = this.readUInt8();
+            const length = len_lo + (len_hi << 8);
+
+            if (length > this.buffer.length - this.position) {
+                throw new Error(`Incomplete Tuya datapoint ${dp} data`);
+            }
+
+            const data = this.readBuffer(length);
+            value.push({dp, datatype, data});
         }
 
         return value;

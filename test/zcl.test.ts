@@ -1676,20 +1676,19 @@ describe("Zcl", () => {
                 {dp: 4, datatype: 2, data: Buffer.from([0, 0, 0, 90])},
             ],
         ],
-        ["incomplete data point is ignored", Buffer.from([1, 4, 0, 1, 1, 4]), [{dp: 1, datatype: 4, data: Buffer.from([1])}]],
-        [
-            "incomplete data buffer",
-            Buffer.from([1, 4, 0, 1, 1, 4, 2, 0, 4, 0, 0, 0]),
-            [
-                {dp: 1, datatype: 4, data: Buffer.from([1])},
-                {dp: 4, datatype: 2, data: Buffer.from([0, 0, 0])},
-            ],
-        ],
     ])("BuffaloZcl read readListTuyaDataPointValues %s", (_name, buffer, payload) => {
         const buffalo = new BuffaloZcl(buffer);
         const value = buffalo.read(BuffaloZclDataType.LIST_TUYA_DATAPOINT_VALUES, {});
         expect(buffalo.isMore()).not.toBeTruthy();
         expect(value).toStrictEqual(payload);
+    });
+
+    it.each([
+        ["incomplete data point header", Buffer.from([1, 4, 0, 1, 1, 4]), "Incomplete Tuya datapoint header"],
+        ["incomplete data buffer", Buffer.from([1, 4, 0, 1, 1, 4, 2, 0, 4, 0, 0, 0]), "Incomplete Tuya datapoint 4 data"],
+    ])("BuffaloZcl rejects malformed Tuya datapoints: %s", (_name, buffer, error) => {
+        const buffalo = new BuffaloZcl(buffer);
+        expect(() => buffalo.read(BuffaloZclDataType.LIST_TUYA_DATAPOINT_VALUES, {})).toThrow(error);
     });
 
     it("BuffaloZcl write charStr", () => {
