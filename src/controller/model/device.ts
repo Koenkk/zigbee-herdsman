@@ -204,7 +204,7 @@ export class Device extends Entity<ControllerEventMap> {
     get lastHopAddress(): number | undefined {
         return this._lastHopAddress;
     }
-    set lastHopAddress(lastHopAddress: number | undefined) {
+    set lastHopAddress(lastHopAddress: number) {
         this._lastHopAddress = lastHopAddress;
     }
     get skipDefaultResponse(): boolean {

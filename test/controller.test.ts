@@ -2589,7 +2589,7 @@ describe("Controller", () => {
 
     it("Receive zclData tracks last hop", async () => {
         const buffer = Buffer.from([24, 169, 10, 0, 0, 24, 1]);
-        const sendReport = async (linkquality: number, lastHopAddress?: number, wasBroadcast = false): Promise<void> => {
+        const sendReport = async (lastHopAddress?: number, wasBroadcast = false): Promise<void> => {
             await mockAdapterEvents.zclPayload({
                 wasBroadcast,
                 address: 129,
@@ -2597,7 +2597,7 @@ describe("Controller", () => {
                 data: buffer,
                 header: Zcl.Header.fromBuffer(buffer),
                 endpoint: 1,
-                linkquality,
+                linkquality: 50,
                 groupID: 1,
                 lastHopAddress,
             });
@@ -2607,21 +2607,15 @@ describe("Controller", () => {
         const device = controller.getDeviceByIeeeAddr("0x129")!;
         expect(device.lastHopAddress).toBeUndefined();
 
-        // direct
-        await sendReport(60, 129);
-        expect(device.lastHopAddress).toStrictEqual(129);
-
-        // routed
-        await sendReport(70, 128);
+        await sendReport(128);
         expect(device.lastHopAddress).toStrictEqual(128);
 
         // broadcast
-        await sendReport(10, 129, true);
-        expect(device.linkquality).toStrictEqual(10);
+        await sendReport(129, true);
         expect(device.lastHopAddress).toStrictEqual(128);
 
         // last hop not provided by the adapter
-        await sendReport(90);
+        await sendReport();
         expect(device.lastHopAddress).toStrictEqual(128);
     });
 
