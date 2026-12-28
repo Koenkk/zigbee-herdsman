@@ -1037,13 +1037,7 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         device.linkquality = payload.linkquality;
         // a broadcast is taken from whichever neighbor is heard first, so its last hop is not a route
         if (!payload.wasBroadcast) {
-            // a Green Power frame arrives through a proxy, so its last hop says nothing about the device
-            device.lastHopAddress = device.type === "GreenPower" ? undefined : payload.lastHopAddress;
-            const lastHop = device.lastHopAddress !== undefined ? Device.byNetworkAddress(device.lastHopAddress) : undefined;
-
-            if (lastHop) {
-                lastHop.directLinkquality = payload.linkquality;
-            }
+            device.lastHopAddress = payload.lastHopAddress;
         }
 
         let endpoint = device.getEndpoint(payload.endpoint);
