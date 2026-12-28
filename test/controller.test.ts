@@ -2622,7 +2622,7 @@ describe("Controller", () => {
 
         // last hop not provided by the adapter
         await sendReport(90);
-        expect(device.lastHopAddress).toBeUndefined();
+        expect(device.lastHopAddress).toStrictEqual(128);
     });
 
     it("Receive raw data", async () => {
