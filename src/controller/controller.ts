@@ -1034,7 +1034,12 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
             device.implicitCheckin();
         }
 
-        device.linkquality = payload.linkquality;
+        // a broadcast is taken from whichever neighbor is heard first, so its link quality is not the one of the device's path
+        // some adapters flag every Green Power frame as broadcast
+        if (!payload.wasBroadcast || device.type === "GreenPower") {
+            device.linkquality = payload.linkquality;
+        }
+
         let endpoint = device.getEndpoint(payload.endpoint);
 
         if (!endpoint) {
