@@ -93,6 +93,8 @@ export class ZBOSSAdapter extends Adapter {
                         groupID: frame.payload.grpNwk,
                         wasBroadcast: false,
                         destinationEndpoint: frame.payload.dstEndpoint,
+                        // a broadcast is taken from whichever neighbor is heard first, so its last hop is not a route
+                        lastHopAddress: ZSpec.Utils.isBroadcastAddress(frame.payload.dstNwk) ? undefined : frame.payload.srcMAC,
                     };
 
                     if (payload.header !== undefined) {
