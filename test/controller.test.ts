@@ -5608,6 +5608,17 @@ describe("Controller", () => {
         saveClusterAttributeReportConfigSpy.mockRestore();
     });
 
+    it("Endpoint read reporting config with only unknown attributes fails without sending", async () => {
+        await controller.start();
+        await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+        mocksendZclFrameToEndpoint.mockClear();
+        const endpoint = controller.getDeviceByIeeeAddr("0x129")!.getEndpoint(1)!;
+        await expect(endpoint.readReportingConfig("genBasic", [{attribute: "notanattr"}])).rejects.toThrow(
+            "No known attributes to read reporting config in cluster genBasic (requested: notanattr)",
+        );
+        expect(mocksendZclFrameToEndpoint).not.toHaveBeenCalled();
+    });
+
     it("Endpoint manuf-spec read reporting config", async () => {
         await controller.start();
         await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
@@ -6571,6 +6582,17 @@ describe("Controller", () => {
         );
         expect(call[4]).toBe(10000);
         expect(mockLogger.warning).toHaveBeenCalledWith("Ignoring unknown attribute notanattr in cluster genBasic", "zh:controller:endpoint");
+    });
+
+    it("Read from endpoint with only unknown attributes fails without sending", async () => {
+        await controller.start();
+        await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+        mocksendZclFrameToEndpoint.mockClear();
+        const endpoint = controller.getDeviceByIeeeAddr("0x129")!.getEndpoint(1)!;
+        await expect(endpoint.read("genBasic", ["notanattr", "notanattr2"])).rejects.toThrow(
+            "No known attributes to read in cluster genBasic (requested: notanattr, notanattr2)",
+        );
+        expect(mocksendZclFrameToEndpoint).not.toHaveBeenCalled();
     });
 
     it("Read from endpoint with custom attribute", async () => {
