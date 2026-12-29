@@ -358,9 +358,20 @@ export class AdapterNvMemory {
                 }
             } while (rawEntry !== null && entryOffset < maxLength);
         } else {
+            assert(sysId !== undefined);
+            /*
+             * All entries of an extended table have the same length. Once it is known, read the next entries with a single
+             * `nvRead` instead of `nvLength` + `nvRead`, halving the number of requests (large tables can have hundreds of entries).
+             * If that read fails (e.g. past the end of the table), fall back to the regular read to determine whether the entry exists.
+             */
+            let entryLength: number | undefined;
             do {
-                assert(sysId !== undefined);
-                rawEntry = await this.readExtendedTableEntry(sysId, id, entryOffset++);
+                rawEntry = entryLength === undefined ? null : await this.readExtendedTableEntryWithLength(sysId, id, entryOffset, entryLength);
+                if (rawEntry === null) {
+                    rawEntry = await this.readExtendedTableEntry(sysId, id, entryOffset);
+                    entryLength = rawEntry?.length;
+                }
+                entryOffset++;
                 if (rawEntry) {
                     rawEntries.push(rawEntry);
                 }
@@ -434,6 +445,24 @@ export class AdapterNvMemory {
                     throw error;
                 }
             }
+        }
+    }
+
+    /**
+     * Reads an extended table entry with a single `nvRead`, for when the entry length is already known.
+     *
+     * @param sysId SimpleLink system identifier.
+     * @param id NV item identifier.
+     * @param subId Entry index.
+     * @param len Entry length.
+     * @returns Entry data, or `null` if the read failed (e.g. the entry does not exist).
+     */
+    private async readExtendedTableEntryWithLength(sysId: NvSystemIds, id: NvItemsIds, subId: number, len: number): Promise<Buffer | null> {
+        try {
+            const readResponse = await this.znp.requestWithReply(Subsystem.SYS, "nvRead", {sysid: sysId, itemid: id, subid: subId, offset: 0, len});
+            return readResponse.payload.status === ZnpCommandStatus.SUCCESS ? readResponse.payload.value : null;
+        } catch {
+            return null;
         }
     }
 

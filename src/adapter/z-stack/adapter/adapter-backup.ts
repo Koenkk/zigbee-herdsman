@@ -100,21 +100,21 @@ export class AdapterBackup {
         );
         const securityManagerTable = await this.getSecurityManagerTable(version);
         logger.debug(
-            `fetched adapter security manager table (capacity=${securityManagerTable?.usedCount || 0}, used=${securityManagerTable?.usedCount || 0})`,
+            `fetched adapter security manager table (capacity=${securityManagerTable?.capacity || 0}, used=${securityManagerTable?.usedCount || 0})`,
             NS,
         );
         const apsLinkKeyDataTable = await this.getApsLinkKeyDataTable(version);
         logger.debug(
-            `fetched adapter aps link key data table (capacity=${apsLinkKeyDataTable?.usedCount || 0}, used=${apsLinkKeyDataTable?.usedCount || 0})`,
+            `fetched adapter aps link key data table (capacity=${apsLinkKeyDataTable?.capacity || 0}, used=${apsLinkKeyDataTable?.usedCount || 0})`,
             NS,
         );
         const tclkSeed = version === ZnpVersion.ZStack12 ? null : await this.nv.readItem(NvItemsIds.TCLK_SEED, 0, Structs.nwkKey);
         logger.debug("fetched adapter tclk seed", NS);
         const tclkTable = await this.getTclkTable(version);
-        logger.debug(`fetched adapter tclk table (capacity=${tclkTable?.usedCount || 0}, used=${tclkTable?.usedCount || 0})`, NS);
+        logger.debug(`fetched adapter tclk table (capacity=${tclkTable?.capacity || 0}, used=${tclkTable?.usedCount || 0})`, NS);
         const secMaterialTable = await this.getNetworkSecurityMaterialTable(version);
         logger.debug(
-            `fetched adapter network security material table (capacity=${secMaterialTable?.usedCount || 0}, used=${secMaterialTable?.usedCount || 0})`,
+            `fetched adapter network security material table (capacity=${secMaterialTable?.capacity || 0}, used=${secMaterialTable?.usedCount || 0})`,
             NS,
         );
 
