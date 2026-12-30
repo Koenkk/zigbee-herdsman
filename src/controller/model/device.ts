@@ -1416,9 +1416,15 @@ export class Device extends Entity<ControllerEventMap> {
         const size = tableEntries;
         let nextStartIndex = entryCount;
 
-        while (table.length < size) {
+        while (table.length < size && entryCount > 0) {
+            // same guard as in lqi(): an empty page ends the loop instead of repeating the request forever
             [tableEntries, entryCount] = await request(nextStartIndex);
             nextStartIndex += entryCount;
+        }
+
+        // an empty table also answers with 0 entries on the first request; that is not a change
+        if (entryCount === 0 && size > 0) {
+            logger.warning(`Binding table of '${this.ieeeAddr}' changed while requesting; result is stale`, NS);
         }
 
         for (const ep of this._endpoints) {

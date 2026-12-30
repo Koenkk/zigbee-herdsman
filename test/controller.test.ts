@@ -10115,6 +10115,53 @@ describe("Controller", () => {
         ]);
     });
 
+    it("Device binding table stops on an empty page instead of looping forever", async () => {
+        // the device announces 3 entries, delivers 1, then answers the next page with an empty list (table shrank in between)
+        await controller.start();
+        await mockAdapterEvents.deviceJoined({networkAddress: 140, ieeeAddr: "0x140"});
+        const device = controller.getDeviceByIeeeAddr("0x140")!;
+        const entry = {
+            sourceEui64: "0xf1f2f3f5f6f7f8",
+            sourceEndpoint: 1,
+            clusterId: Zcl.Clusters.genBasic.ID,
+            destAddrMode: 0x03,
+            dest: "0xa1a2a3a4a5a6a7a8",
+            destEndpoint: 2,
+        };
+        mockAdapterSendZdo
+            .mockImplementationOnce(() => {
+                return [Zdo.Status.SUCCESS, {bindingTableEntries: 3, startIndex: 0, entryList: [entry]}];
+            })
+            .mockImplementationOnce(() => {
+                return [Zdo.Status.SUCCESS, {bindingTableEntries: 3, startIndex: 1, entryList: []}];
+            });
+        const callsBefore = mockAdapterSendZdo.mock.calls.length;
+
+        const result = await device.bindingTable();
+        expect(result).toStrictEqual([entry]);
+        expect(mockAdapterSendZdo.mock.calls.length - callsBefore).toStrictEqual(2);
+        const zdoPayload = Zdo.Buffalo.buildRequest(false, Zdo.ClusterId.BINDING_TABLE_REQUEST, 1);
+        expect(mockAdapterSendZdo).toHaveBeenLastCalledWith("0x140", 140, Zdo.ClusterId.BINDING_TABLE_REQUEST, zdoPayload, false);
+        expect(mockLogger.warning).toHaveBeenCalledWith("Binding table of '0x140' changed while requesting; result is stale", "zh:controller:device");
+    });
+
+    it("Device binding table that is empty does not warn", async () => {
+        // an empty table announces 0 entries and delivers 0: one request, no warning about a changed table
+        await controller.start();
+        await mockAdapterEvents.deviceJoined({networkAddress: 140, ieeeAddr: "0x140"});
+        const device = controller.getDeviceByIeeeAddr("0x140")!;
+        mockAdapterSendZdo.mockImplementationOnce(() => {
+            return [Zdo.Status.SUCCESS, {bindingTableEntries: 0, startIndex: 0, entryList: []}];
+        });
+        const callsBefore = mockAdapterSendZdo.mock.calls.length;
+        mockLogger.warning.mockClear();
+
+        const result = await device.bindingTable();
+        expect(result).toStrictEqual([]);
+        expect(mockAdapterSendZdo.mock.calls.length - callsBefore).toStrictEqual(1);
+        expect(mockLogger.warning).not.toHaveBeenCalled();
+    });
+
     it("Touchlink stops during stop", async () => {
         await controller.start();
         controller.touchlink.lock(true);
