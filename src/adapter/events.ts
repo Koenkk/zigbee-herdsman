@@ -18,4 +18,6 @@ export interface ZclPayload {
     groupID: number;
     wasBroadcast: boolean;
     destinationEndpoint: number;
+    /** Network address of the node that delivered the message to the coordinator */
+    lastHopAddress?: number;
 }

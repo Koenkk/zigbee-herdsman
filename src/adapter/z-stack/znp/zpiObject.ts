@@ -114,6 +114,10 @@ export class ZpiObject<T extends ZpiObjectType = "Response"> {
         const result: ZpiObjectPayload = {};
 
         for (const parameter of parameters) {
+            if (parameter.optional && !buffalo.isMore()) {
+                break;
+            }
+
             const options: BuffaloZnpOptions = {};
 
             if (BufferAndListTypes.includes(parameter.parameterType)) {

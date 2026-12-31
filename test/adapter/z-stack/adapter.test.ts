@@ -3863,11 +3863,13 @@ describe("zstack-adapter", () => {
             linkquality: 101,
             groupid: 12,
             data: Buffer.from([0x0, 0x1]),
+            macsrcaddr: 3,
         });
         adapter.on("zclPayload", (p) => {
             rawData = p;
         });
         znpReceived(object);
+        expect(rawData.lastHopAddress).toStrictEqual(3);
         expect(rawData.clusterID).toStrictEqual(1);
         expect(rawData.endpoint).toStrictEqual(20);
         expect(rawData.groupID).toStrictEqual(12);

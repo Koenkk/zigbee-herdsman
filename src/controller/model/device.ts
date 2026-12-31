@@ -74,6 +74,7 @@ export class Device extends Entity<ControllerEventMap> {
     private _networkAddress: number;
     private _type: DeviceType;
     private _linkquality?: number;
+    private _lastHopAddress?: number;
     private _skipDefaultResponse: boolean;
     private _customReadResponse?: CustomReadResponse;
     private _lastDefaultResponseSequenceNumber?: number;
@@ -198,6 +199,13 @@ export class Device extends Entity<ControllerEventMap> {
     }
     set linkquality(linkquality: number) {
         this._linkquality = linkquality;
+    }
+    /** Network address of the node that delivered the last message of this device to the coordinator */
+    get lastHopAddress(): number | undefined {
+        return this._lastHopAddress;
+    }
+    set lastHopAddress(lastHopAddress: number) {
+        this._lastHopAddress = lastHopAddress;
     }
     get skipDefaultResponse(): boolean {
         return this._skipDefaultResponse;

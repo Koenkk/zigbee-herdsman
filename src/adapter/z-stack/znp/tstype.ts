@@ -7,6 +7,7 @@ export type MtType = number | number[] | string | Buffer | {[s: string]: number 
 export interface MtParameter {
     name: string;
     parameterType: ParameterType;
+    optional?: true;
 }
 
 interface MtCmdBase {

@@ -2587,6 +2587,38 @@ describe("Controller", () => {
         expect(controller.getDeviceByIeeeAddr("0x129")!.linkquality).toEqual(50);
     });
 
+    it("Receive zclData tracks last hop", async () => {
+        const buffer = Buffer.from([24, 169, 10, 0, 0, 24, 1]);
+        const sendReport = async (lastHopAddress?: number, wasBroadcast = false): Promise<void> => {
+            await mockAdapterEvents.zclPayload({
+                wasBroadcast,
+                address: 129,
+                clusterID: Zcl.Clusters.msOccupancySensing.ID,
+                data: buffer,
+                header: Zcl.Header.fromBuffer(buffer),
+                endpoint: 1,
+                linkquality: 50,
+                groupID: 1,
+                lastHopAddress,
+            });
+        };
+        await controller.start();
+        await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+        const device = controller.getDeviceByIeeeAddr("0x129")!;
+        expect(device.lastHopAddress).toBeUndefined();
+
+        await sendReport(128);
+        expect(device.lastHopAddress).toStrictEqual(128);
+
+        // broadcast
+        await sendReport(129, true);
+        expect(device.lastHopAddress).toStrictEqual(128);
+
+        // last hop not provided by the adapter
+        await sendReport();
+        expect(device.lastHopAddress).toStrictEqual(128);
+    });
+
     it("Receive raw data", async () => {
         await controller.start();
         mocksendZclFrameToAll.mockClear();

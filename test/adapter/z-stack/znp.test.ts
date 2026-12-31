@@ -1069,6 +1069,33 @@ describe("ZNP", () => {
             transseqnumber: 0,
             len: 7,
             data: Buffer.from([0x08, 0x7a, 0x0a, 0x00, 0x00, 0x20, 0xf3]),
+            macsrcaddr: 6100,
+        });
+    });
+
+    it("Parse incomingMsg without trailing macsrcaddr", async () => {
+        const buffer = Buffer.from([254, 24, 68, 129, 0, 0, 8, 0, 212, 23, 1, 1, 0, 55, 0, 153, 178, 219, 0, 0, 7, 8, 122, 10, 0, 0, 32, 243, 125]);
+        const received: Mock<(obj: ZpiObject<"Response">) => void> = vi.fn();
+
+        znp.on("received", received);
+        await znp.open();
+        (transport.serialPortInstance!.port as MockPortBinding).emitData(buffer);
+        await flushPromises();
+
+        expect(received).toHaveBeenCalledTimes(1);
+        expect(received.mock.calls[0][0].payload).toStrictEqual({
+            groupid: 0,
+            clusterid: 8,
+            srcaddr: 6100,
+            srcendpoint: 1,
+            dstendpoint: 1,
+            wasbroadcast: 0,
+            linkquality: 55,
+            securityuse: 0,
+            timestamp: 14398105,
+            transseqnumber: 0,
+            len: 7,
+            data: Buffer.from([0x08, 0x7a, 0x0a, 0x00, 0x00, 0x20, 0xf3]),
         });
     });
 

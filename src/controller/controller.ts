@@ -1023,7 +1023,7 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         logger.debug(
             `Received payload: clusterID=${payload.clusterID}, address=${payload.address}, groupID=${payload.groupID}, ` +
                 `endpoint=${payload.endpoint}, destinationEndpoint=${payload.destinationEndpoint}, wasBroadcast=${payload.wasBroadcast}, ` +
-                `linkQuality=${payload.linkquality}, frame=${frame?.toString()}`,
+                `linkQuality=${payload.linkquality}, lastHopAddress=${payload.lastHopAddress}, frame=${frame?.toString()}`,
             NS,
         );
 
@@ -1035,6 +1035,11 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         }
 
         device.linkquality = payload.linkquality;
+        // a broadcast is taken from whichever neighbor is heard first, so its last hop is not a route
+        if (!payload.wasBroadcast && payload.lastHopAddress !== undefined) {
+            device.lastHopAddress = payload.lastHopAddress;
+        }
+
         let endpoint = device.getEndpoint(payload.endpoint);
 
         if (!endpoint) {
