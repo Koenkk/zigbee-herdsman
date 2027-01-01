@@ -1722,7 +1722,7 @@ describe("Ember Adapter Layer", () => {
             await flushPromises();
 
             expect(loggerSpies.warning).toHaveBeenCalledWith(
-                `[TRUST CENTER] Device ${newNodeId}:${newNodeEui64} was denied joining via ${parentOfNewNodeId}.`,
+                `[TRUST CENTER] Device ${newNodeId}:${newNodeEui64} was denied joining via ${parentOfNewNodeId} (STANDARD_SECURITY_UNSECURED_JOIN).`,
                 "zh:ember",
             );
         });
