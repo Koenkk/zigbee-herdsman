@@ -117,7 +117,7 @@ export class Endpoint extends ZigbeeEntity {
     public profileID?: number;
     // biome-ignore lint/style/useNamingConvention: cross-repo impact
     public readonly ID: number;
-    public readonly clusters: Clusters;
+    public clusters: Clusters;
     public deviceIeeeAddress: string;
     public deviceNetworkAddress: number;
     private _binds: BindInternal[];
@@ -746,6 +746,11 @@ export class Endpoint extends ZigbeeEntity {
         this.deviceID = simpleDescriptor.deviceId;
         this.inputClusters = simpleDescriptor.inClusterList;
         this.outputClusters = simpleDescriptor.outClusterList;
+        this._binds = this._binds.filter((bind) => this.inputClusters.includes(bind.cluster) || this.outputClusters.includes(bind.cluster));
+        this._configuredReportings = this._configuredReportings.filter((reporting) => this.inputClusters.includes(reporting.cluster));
+
+        const activeClusterNames = new Set([...this.getInputClusters(), ...this.getOutputClusters()].map((cluster) => cluster.name));
+        this.clusters = Object.fromEntries(Object.entries(this.clusters).filter(([cluster]) => activeClusterNames.has(cluster)));
     }
 
     public hasBind(clusterId: number, target: Endpoint | Group): boolean {

@@ -1070,6 +1070,9 @@ export class Device extends Entity<ControllerEventMap> {
         const genBasicAttrs = new Set(INTERVIEW_GENBASIC_ATTRIBUTES);
 
         for (const endpoint of this._endpoints) {
+            if (ignoreCache) {
+                endpoint.clusters = {};
+            }
             await endpoint.updateSimpleDescriptor();
             logger.debug(`Interview - got simple descriptor for endpoint '${endpoint.ID}' device '${this.ieeeAddr}'`, NS);
 
