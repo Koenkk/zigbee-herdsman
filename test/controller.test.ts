@@ -1,7 +1,8 @@
+import {createDecipheriv, createHash} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import equals from "fast-deep-equal/es6";
-import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from "vitest";
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from "vitest";
 import {ZStackAdapter} from "../src/adapter/z-stack/adapter/zStackAdapter";
 import {Controller} from "../src/controller";
 import type * as Events from "../src/controller/events";
@@ -10,6 +11,7 @@ import Request from "../src/controller/helpers/request";
 import zclTransactionSequenceNumber from "../src/controller/helpers/zclTransactionSequenceNumber";
 import {Device, Endpoint, Group} from "../src/controller/model";
 import {InterviewState} from "../src/controller/model/device";
+import {encryptNetworkKey, getTransportKey, selectKeyIndex, TOUCHLINK_CERTIFICATION_KEY, TOUCHLINK_MASTER_KEY} from "../src/controller/touchlink";
 import type {TCustomCluster} from "../src/controller/tstype";
 import type * as Models from "../src/models";
 import * as Utils from "../src/utils";
@@ -1175,6 +1177,1195 @@ describe("Controller", () => {
                 name: "identifyRequest",
                 required: true,
             },
+        });
+    });
+
+    describe("Touchlink invite", () => {
+        const target = "0x00000123000000aa";
+        const other = "0x00000123000000ab";
+        const other2 = "0x00000123000000ac";
+        const networkKey = [1, 3, 5, 7, 9, 11, 13, 15, 0, 2, 4, 6, 8, 10, 12, 13];
+        const responseID = 0x05060708;
+        const originalSendZdo = mockAdapterSendZdo.getMockImplementation()!;
+        let timerBaseline = 0;
+        const start = async () => {
+            await controller.start();
+            // timers of the controller itself (backup, database)
+            timerBaseline = vi.getTimerCount();
+        };
+        const timeout = (): never => {
+            throw new Error("timeout");
+        };
+
+        afterEach(() => {
+            mocksendZclFrameInterPANBroadcast.mockReset();
+            mocksendZclFrameInterPANToIeeeAddr.mockReset();
+            mockAdapterSendZdo.mockImplementation(originalSendZdo);
+            vi.clearAllTimers();
+        });
+
+        const createScanResponsePayload = (
+            transactionID: number,
+            overrides: {
+                address?: string | number;
+                keyBitmask?: number;
+                touchlinkInformation?: number;
+                transactionID?: number;
+                responseID?: number;
+            } = {},
+        ) => {
+            const frame = Zcl.Frame.create(
+                Zcl.FrameType.SPECIFIC,
+                Zcl.Direction.SERVER_TO_CLIENT,
+                true,
+                undefined,
+                0,
+                "scanResponse",
+                "touchlink",
+                {
+                    transactionID: overrides.transactionID ?? transactionID,
+                    rssiCorrection: 0,
+                    zigbeeInformation: 5,
+                    touchlinkInformation: overrides.touchlinkInformation ?? 1,
+                    keyBitmask: overrides.keyBitmask ?? 0x8011,
+                    responseID: overrides.responseID ?? responseID,
+                    extendedPanID: "0x0000000000000000",
+                    networkUpdateID: 0,
+                    logicalChannel: 15,
+                    panID: 0,
+                    networkAddress: 1,
+                    numberOfSubDevices: 0,
+                    totalGroupIdentifiers: 0,
+                },
+                {},
+            );
+
+            return {
+                address: overrides.address ?? target,
+                clusterID: frame.cluster.ID,
+                data: frame.toBuffer(),
+                header: frame.header,
+                endpoint: 12,
+                linkquality: 50,
+                groupID: 0,
+                wasBroadcast: false,
+                destinationEndpoint: 12,
+            };
+        };
+
+        const createJoinResponsePayload = (transactionID: number, status: number, address: string = target) => {
+            const frame = Zcl.Frame.create(
+                Zcl.FrameType.SPECIFIC,
+                Zcl.Direction.SERVER_TO_CLIENT,
+                true,
+                undefined,
+                0,
+                "networkJoinRouter",
+                "touchlink",
+                {transactionID, status},
+                {},
+            );
+
+            return {
+                address,
+                clusterID: frame.cluster.ID,
+                data: frame.toBuffer(),
+                header: frame.header,
+                endpoint: 12,
+                linkquality: 50,
+                groupID: 0,
+                wasBroadcast: false,
+                destinationEndpoint: 12,
+            };
+        };
+
+        const answerScan = (overrides: Parameters<typeof createScanResponsePayload>[1] = {}) => {
+            mocksendZclFrameInterPANBroadcast.mockImplementation((frame: Zcl.Frame) =>
+                createScanResponsePayload(frame.payload.transactionID, overrides),
+            );
+        };
+
+        const answerJoin = (status?: number, before?: () => Promise<void>) => {
+            mocksendZclFrameInterPANToIeeeAddr.mockImplementation(async (frame: Zcl.Frame) => {
+                await before?.();
+
+                if (status !== undefined) {
+                    await mockAdapterEvents.zclPayload(createJoinResponsePayload(frame.payload.transactionID, status));
+                }
+            });
+        };
+
+        const ieeeResponse = (eui64: string, nwkAddress: number) => [Zdo.Status.SUCCESS, {eui64, nwkAddress, assocDevList: [], startIndex: 0}];
+
+        /** Handle IEEE_ADDRESS_REQUEST (the confirm probe) of the invite, everything else (interview, leave request) goes to the default mock. */
+        const handleProbe = (handler: (nwkAddress: number, call: number) => unknown) => {
+            let call = 0;
+            mockAdapterSendZdo.mockImplementation((ieeeAddress: string, nwkAddress: number, clusterId: Zdo.ClusterId, ...rest: unknown[]) => {
+                if (clusterId === Zdo.ClusterId.IEEE_ADDRESS_REQUEST) {
+                    return handler(nwkAddress, ++call);
+                }
+
+                if (clusterId === Zdo.ClusterId.LEAVE_REQUEST) {
+                    return [Zdo.Status.SUCCESS, {}];
+                }
+
+                return originalSendZdo(ieeeAddress, nwkAddress, clusterId, ...rest);
+            });
+        };
+
+        const answerProbe = (eui64 = target) => handleProbe((nwkAddress) => ieeeResponse(eui64, nwkAddress));
+
+        const probes = () => mockAdapterSendZdo.mock.calls.filter((c) => c[2] === Zdo.ClusterId.IEEE_ADDRESS_REQUEST);
+        const sentNwkAddr = (): number => mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0].payload.nwkAddr;
+
+        const announce = async (eui64: string, nwkAddress: number) => {
+            await mockAdapterEvents.zdoResponse(Zdo.ClusterId.END_DEVICE_ANNOUNCE, [
+                Zdo.Status.SUCCESS,
+                {nwkAddress, eui64, capabilities: Zdo.Utils.getMacCapFlags(0x10)},
+            ]);
+        };
+
+        /** Runs the invite, with all its timers, and returns the error (if any). */
+        const invite = async (ieeeAddr = target, channel = 11): Promise<Error | undefined> => {
+            const outcome = controller.touchlink.invite(ieeeAddr, channel).then(
+                () => undefined,
+                (error: Error) => error,
+            );
+            await vi.advanceTimersByTimeAsync(30000);
+
+            return await outcome;
+        };
+
+        /** Starts the invite without advancing time. */
+        const startInvite = () => {
+            const outcome = controller.touchlink.invite(target, 11).then(
+                () => undefined,
+                (error: Error) => error,
+            );
+
+            return outcome;
+        };
+
+        const expectCleanup = () => {
+            expect(mockRestoreChannelInterPAN).toHaveBeenCalledTimes(1);
+            // lock released
+            controller.touchlink.lock(true);
+            controller.touchlink.lock(false);
+        };
+
+        const expectJoinedOnce = () => {
+            expect(mockAcceptJoiningDeviceHandler).toHaveBeenCalledTimes(1);
+            expect(mockAcceptJoiningDeviceHandler).toHaveBeenCalledWith(target);
+            expect(events.deviceJoined).toHaveLength(1);
+            expect(events.deviceJoined[0].device.ieeeAddr).toStrictEqual(target);
+            expect(Device.byIeeeAddr(target)!.networkAddress).toStrictEqual(sentNwkAddr());
+        };
+
+        const expectNotJoined = () => {
+            expect(mockAcceptJoiningDeviceHandler).toHaveBeenCalledTimes(0);
+            expect(events.deviceJoined).toHaveLength(0);
+            expect(Device.byIeeeAddr(target)).toBeUndefined();
+        };
+
+        beforeEach(() => {
+            mockAcceptJoiningDeviceHandler.mockClear();
+        });
+
+        it("invites a device", async () => {
+            await start();
+            vi.spyOn(controller, "getNetworkParameters").mockResolvedValueOnce({
+                panID: 0x1a63,
+                extendedPanID: "0x64c5fd698daf0c00",
+                channel: 20,
+                nwkUpdateID: 3,
+            });
+            answerScan();
+            answerJoin(0);
+            answerProbe();
+            expect(await invite(target, 25)).toBeUndefined();
+
+            expect(mockSetChannelInterPAN).toHaveBeenCalledTimes(1);
+            expect(mockSetChannelInterPAN).toHaveBeenCalledWith(25);
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(1);
+            expect(mocksendZclFrameInterPANToIeeeAddr).toHaveBeenCalledTimes(1);
+            expect(mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][1]).toStrictEqual(target);
+            // scan is sent before the join request
+            expect(mocksendZclFrameInterPANBroadcast.mock.invocationCallOrder[0]).toBeLessThan(
+                mocksendZclFrameInterPANToIeeeAddr.mock.invocationCallOrder[0],
+            );
+
+            const scanFrame = mocksendZclFrameInterPANBroadcast.mock.calls[0][0] as Zcl.Frame;
+            const joinFrame = mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0] as Zcl.Frame;
+            expect(scanFrame.command.name).toStrictEqual("scanRequest");
+            expect(mocksendZclFrameInterPANBroadcast.mock.calls[0][1]).toStrictEqual(500);
+            expect(joinFrame.command.name).toStrictEqual("networkJoinRouter");
+            expect(joinFrame.cluster.name).toStrictEqual("touchlink");
+
+            const transactionID = scanFrame.payload.transactionID;
+            expect(transactionID).toBeGreaterThanOrEqual(1);
+            expect(transactionID).toBeLessThanOrEqual(0xffffffff);
+
+            const nwkAddr = joinFrame.payload.nwkAddr;
+            expect(nwkAddr).toBeGreaterThanOrEqual(1);
+            expect(nwkAddr).toBeLessThanOrEqual(0xfff7);
+            expect(joinFrame.payload).toStrictEqual({
+                transactionID,
+                extendedPANID: "0x64c5fd698daf0c00",
+                keyIndex: 4,
+                encryptedNetworkKey: encryptNetworkKey(networkKey, 4, transactionID, responseID),
+                networkUpdateID: 3,
+                logicalChannel: 20, // network channel, not the scan channel
+                panID: 0x1a63,
+                nwkAddr,
+                groupIDsBegin: 0,
+                groupIDsEnd: 0,
+                freeNwkAddrRangeBegin: 0,
+                freeNwkAddrRangeEnd: 0,
+                freeGroupIDRangeBegin: 0,
+                freeGroupIDRangeEnd: 0,
+            });
+            // network key is never sent in plain
+            expect(joinFrame.payload.encryptedNetworkKey).not.toStrictEqual(Buffer.from(networkKey));
+            // serializes: 3 bytes header + 47 bytes payload, encrypted key at payload offset 13 (like in Z3sec)
+            const buffer = joinFrame.toBuffer();
+            expect(buffer.length).toStrictEqual(50);
+            expect(buffer.readUInt8(2)).toStrictEqual(0x12);
+            expect(buffer.subarray(3 + 13, 3 + 29)).toStrictEqual(joinFrame.payload.encryptedNetworkKey);
+
+            expectCleanup();
+            expect(mockLogger.info).toHaveBeenCalledWith(
+                `Inviting '${target}' with key index '4' and network address '${nwkAddr}' (factory new: true)`,
+                "zh:controller:touchlink",
+            );
+            for (const call of mockLogger.info.mock.calls.concat(mockLogger.debug.mock.calls, mockLogger.warning.mock.calls)) {
+                expect(JSON.stringify(call)).not.toContain(Buffer.from(networkKey).toString("hex"));
+            }
+
+            // probe path: IEEE address request to the assigned address, after the channel was restored
+            expect(probes()).toHaveLength(1);
+            expect(probes()[0][0]).toStrictEqual(ZSpec.BLANK_EUI64);
+            expect(probes()[0][1]).toStrictEqual(nwkAddr);
+            expect(probes()[0][3]).toStrictEqual(Zdo.Buffalo.buildRequest(false, Zdo.ClusterId.IEEE_ADDRESS_REQUEST, nwkAddr, false, 0));
+            expect(probes()[0][4]).toStrictEqual(false);
+            expect(mockRestoreChannelInterPAN.mock.invocationCallOrder[0]).toBeLessThan(
+                mockAdapterSendZdo.mock.invocationCallOrder[mockAdapterSendZdo.mock.calls.indexOf(probes()[0])],
+            );
+            expectJoinedOnce();
+        });
+
+        it("matches the target case insensitive and accepts a retried scan", async () => {
+            await start();
+            let counter = 0;
+            mocksendZclFrameInterPANBroadcast.mockImplementation((frame: Zcl.Frame) => {
+                counter++;
+
+                if (counter < 3) {
+                    throw new Error("no response");
+                }
+
+                return createScanResponsePayload(frame.payload.transactionID, {
+                    address: target.toUpperCase().replace("0X", "0x"),
+                    touchlinkInformation: 0,
+                });
+            });
+            answerJoin(0);
+            handleProbe((nwkAddress) => ieeeResponse(target.toUpperCase().replace("0X", "0x"), nwkAddress));
+            expect(await invite()).toBeUndefined();
+
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(3);
+            const transactions = mocksendZclFrameInterPANBroadcast.mock.calls.map((c) => c[0].payload.transactionID);
+            expect(new Set(transactions).size).toStrictEqual(1);
+            expect(mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0].payload.transactionID).toStrictEqual(transactions[0]);
+            expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining("(factory new: false)"), "zh:controller:touchlink");
+            expectCleanup();
+            expectJoinedOnce();
+        });
+
+        it("uses a transaction ID of at least 1", async () => {
+            await start();
+            const random = vi.spyOn(Math, "random").mockReturnValue(0);
+            answerScan();
+            answerJoin(0);
+            answerProbe();
+
+            try {
+                expect(await invite()).toBeUndefined();
+            } finally {
+                random.mockRestore();
+            }
+
+            expect(mocksendZclFrameInterPANBroadcast.mock.calls[0][0].payload.transactionID).toStrictEqual(1);
+            expect(mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0].payload.nwkAddr).toStrictEqual(1);
+        });
+
+        it("does not use a network address which is in use", async () => {
+            await start();
+            await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+            const random = vi.spyOn(Math, "random");
+            random
+                .mockReturnValueOnce(0.5) // transaction
+                .mockReturnValueOnce(128.5 / 0xfff7) // 129, in use
+                .mockReturnValueOnce(0.25);
+            answerScan();
+            answerJoin(0);
+            answerProbe();
+
+            try {
+                expect(await invite()).toBeUndefined();
+            } finally {
+                random.mockRestore();
+            }
+
+            expect(mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0].payload.nwkAddr).toStrictEqual(1 + Math.floor(0.25 * 0xfff7));
+        });
+
+        it("fails when no free network address can be found", async () => {
+            await start();
+            await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+            const random = vi.spyOn(Math, "random").mockReturnValue(128.5 / 0xfff7);
+            answerScan();
+
+            try {
+                expect(await invite()).toStrictEqual(new Error("Failed to find a free network address"));
+            } finally {
+                random.mockRestore();
+            }
+
+            expect(mocksendZclFrameInterPANToIeeeAddr).toHaveBeenCalledTimes(0);
+            expectCleanup();
+        });
+
+        it.each([
+            [0x0010, 4],
+            [0x8000, 15],
+            [0x0001, 0],
+            [0x8011, 4],
+            [0x8001, 15],
+        ])("uses key bitmask %i to select key index %i", async (keyBitmask, keyIndex) => {
+            await start();
+            answerScan({keyBitmask});
+            answerJoin(0);
+            answerProbe();
+            expect(await invite()).toBeUndefined();
+
+            const joinFrame = mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0] as Zcl.Frame;
+            expect(joinFrame.payload.keyIndex).toStrictEqual(keyIndex);
+            expect(joinFrame.payload.encryptedNetworkKey).toStrictEqual(
+                encryptNetworkKey(networkKey, keyIndex, joinFrame.payload.transactionID, responseID),
+            );
+        });
+
+        it("fails when the target has no supported key", async () => {
+            await start();
+            answerScan({keyBitmask: 0x0002});
+
+            expect(await invite()).toStrictEqual(new Error("No supported touchlink key (key bitmask '0x2')"));
+            expect(mocksendZclFrameInterPANToIeeeAddr).toHaveBeenCalledTimes(0);
+            expectCleanup();
+        });
+
+        it("fails when only another device answers, names it and retries 5 times", async () => {
+            await start();
+            answerScan({address: other});
+
+            expect(await invite()).toStrictEqual(
+                new Error(`Touchlink invite of '${target}' failed: scan response was sent by '${other}', move closer to the device or retry`),
+            );
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(5);
+            const transactions = mocksendZclFrameInterPANBroadcast.mock.calls.map((c) => c[0].payload.transactionID);
+            expect(new Set(transactions).size).toStrictEqual(1);
+            expect(mocksendZclFrameInterPANToIeeeAddr).toHaveBeenCalledTimes(0);
+            expectCleanup();
+        });
+
+        it("names all other devices which answered", async () => {
+            await start();
+            let counter = 0;
+            mocksendZclFrameInterPANBroadcast.mockImplementation((frame: Zcl.Frame) => {
+                counter++;
+                // `other` twice, listed once
+                return createScanResponsePayload(frame.payload.transactionID, {address: counter === 2 ? other2 : other});
+            });
+
+            expect(await invite()).toStrictEqual(
+                new Error(
+                    `Touchlink invite of '${target}' failed: scan response was sent by '${other}', '${other2}', move closer to the device or retry`,
+                ),
+            );
+        });
+
+        it("fails when the responder address is not an IEEE address", async () => {
+            await start();
+            answerScan({address: 1234});
+
+            expect(await invite()).toStrictEqual(
+                new Error(`Touchlink invite of '${target}' failed: scan response was sent by '1234', move closer to the device or retry`),
+            );
+            expectCleanup();
+        });
+
+        it("fails when there is no scan response", async () => {
+            await start();
+            mocksendZclFrameInterPANBroadcast.mockImplementation(timeout);
+
+            expect(await invite()).toStrictEqual(
+                new Error(`Touchlink invite of '${target}' failed: no scan response on channel '11', move closer to the device and retry`),
+            );
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(5);
+            expect(mocksendZclFrameInterPANToIeeeAddr).toHaveBeenCalledTimes(0);
+            expectCleanup();
+        });
+
+        it("ignores scan responses of another transaction, other commands and garbage", async () => {
+            await start();
+            mocksendZclFrameInterPANBroadcast.mockImplementation(async (frame: Zcl.Frame) => {
+                const transactionID = frame.payload.transactionID;
+                // listener (event) and direct return
+                await mockAdapterEvents.zclPayload(createScanResponsePayload(transactionID, {transactionID: (transactionID % 0xffffffff) + 1}));
+                await mockAdapterEvents.zclPayload(createJoinResponsePayload(transactionID, 0));
+                await mockAdapterEvents.zclPayload({...createScanResponsePayload(transactionID), data: Buffer.from([0x01, 0x00, 0x13])});
+                await mockAdapterEvents.zclPayload({...createScanResponsePayload(transactionID), header: undefined});
+
+                return createScanResponsePayload(transactionID, {transactionID: (transactionID % 0xffffffff) + 1});
+            });
+
+            expect(await invite()).toStrictEqual(
+                new Error(`Touchlink invite of '${target}' failed: no scan response on channel '11', move closer to the device and retry`),
+            );
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(5);
+            expectCleanup();
+        });
+
+        it("fails when the scan response is not a scan response", async () => {
+            await start();
+            mocksendZclFrameInterPANBroadcast.mockImplementation((frame: Zcl.Frame) => createJoinResponsePayload(frame.payload.transactionID, 0));
+
+            expect(await invite()).toStrictEqual(
+                new Error(`Touchlink invite of '${target}' failed: no scan response on channel '11', move closer to the device and retry`),
+            );
+            expectCleanup();
+        });
+
+        it("waits for the target when another device answered first", async () => {
+            await start();
+            mocksendZclFrameInterPANBroadcast.mockImplementation((frame: Zcl.Frame) => {
+                const transactionID = frame.payload.transactionID;
+                // target answers 200 ms later, through the zclPayload event only
+                setTimeout(() => mockAdapterEvents.zclPayload(createScanResponsePayload(transactionID, {responseID: 0x0a0b0c0d})), 200);
+
+                return createScanResponsePayload(transactionID, {address: other});
+            });
+            answerJoin(0);
+            answerProbe();
+
+            expect(await invite()).toBeUndefined();
+            // no retry needed
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(1);
+            const joinFrame = mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0] as Zcl.Frame;
+            expect(joinFrame.payload.encryptedNetworkKey).toStrictEqual(
+                encryptNetworkKey(networkKey, 4, joinFrame.payload.transactionID, 0x0a0b0c0d),
+            );
+            expectCleanup();
+            expectJoinedOnce();
+        });
+
+        it("retries the scan until the target answers", async () => {
+            await start();
+            let counter = 0;
+            mocksendZclFrameInterPANBroadcast.mockImplementation((frame: Zcl.Frame) => {
+                counter++;
+
+                // other lamps answer first, then the target
+                return createScanResponsePayload(frame.payload.transactionID, counter < 3 ? {address: other} : {responseID: 0x02020202});
+            });
+            answerJoin(0);
+            answerProbe();
+
+            expect(await invite()).toBeUndefined();
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(3);
+            const transactions = mocksendZclFrameInterPANBroadcast.mock.calls.map((c) => c[0].payload.transactionID);
+            expect(new Set(transactions).size).toStrictEqual(1);
+            const joinFrame = mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0] as Zcl.Frame;
+            expect(joinFrame.payload.encryptedNetworkKey).toStrictEqual(encryptNetworkKey(networkKey, 4, transactions[0], 0x02020202));
+            expectCleanup();
+        });
+
+        it("uses a target response which came in after the wait, during the next attempt", async () => {
+            await start();
+            mocksendZclFrameInterPANBroadcast.mockImplementation((frame: Zcl.Frame) => {
+                const transactionID = frame.payload.transactionID;
+                setTimeout(() => mockAdapterEvents.zclPayload(createScanResponsePayload(transactionID, {responseID: 0x01010101})), 600);
+
+                return createScanResponsePayload(transactionID, {address: other});
+            });
+            answerJoin(0);
+            answerProbe();
+
+            expect(await invite()).toBeUndefined();
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(2);
+            const joinFrame = mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0] as Zcl.Frame;
+            expect(joinFrame.payload.encryptedNetworkKey).toStrictEqual(
+                encryptNetworkKey(networkKey, 4, joinFrame.payload.transactionID, 0x01010101),
+            );
+        });
+
+        it("uses a target response which arrived although the scan timed out", async () => {
+            await start();
+            mocksendZclFrameInterPANBroadcast.mockImplementation(async (frame: Zcl.Frame) => {
+                await mockAdapterEvents.zclPayload(createScanResponsePayload(frame.payload.transactionID, {responseID: 0x03030303}));
+                throw new Error("timeout");
+            });
+            answerJoin(0);
+            answerProbe();
+
+            expect(await invite()).toBeUndefined();
+            expect(mocksendZclFrameInterPANBroadcast).toHaveBeenCalledTimes(1);
+            const joinFrame = mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0] as Zcl.Frame;
+            expect(joinFrame.payload.encryptedNetworkKey).toStrictEqual(
+                encryptNetworkKey(networkKey, 4, joinFrame.payload.transactionID, 0x03030303),
+            );
+        });
+
+        it("uses the latest response ID when the target answered twice", async () => {
+            await start();
+            mocksendZclFrameInterPANBroadcast.mockImplementation((frame: Zcl.Frame) => {
+                const transactionID = frame.payload.transactionID;
+                setTimeout(() => mockAdapterEvents.zclPayload(createScanResponsePayload(transactionID, {responseID: 0x0a0a0a0a})), 100);
+                setTimeout(() => mockAdapterEvents.zclPayload(createScanResponsePayload(transactionID, {responseID: 0x0b0b0b0b})), 300);
+
+                return createScanResponsePayload(transactionID, {address: other});
+            });
+            answerJoin(0);
+            answerProbe();
+
+            expect(await invite()).toBeUndefined();
+            const joinFrame = mocksendZclFrameInterPANToIeeeAddr.mock.calls[0][0] as Zcl.Frame;
+            expect(joinFrame.payload.encryptedNetworkKey).toStrictEqual(
+                encryptNetworkKey(networkKey, 4, joinFrame.payload.transactionID, 0x0b0b0b0b),
+            );
+        });
+
+        it("fails when the device rejects the join request", async () => {
+            await start();
+            answerScan();
+            answerJoin(1);
+
+            expect(await invite()).toStrictEqual(
+                new Error(`Touchlink invite of '${target}' failed: device rejected the join request with status '1'`),
+            );
+            // no confirm for a rejected join
+            expect(probes()).toHaveLength(0);
+            expectCleanup();
+            expectNotJoined();
+        });
+
+        it("ignores unrelated payloads while waiting for the join response", async () => {
+            await start();
+            answerScan();
+            answerProbe();
+            mocksendZclFrameInterPANToIeeeAddr.mockImplementation(async (frame: Zcl.Frame) => {
+                const transactionID = frame.payload.transactionID;
+                // other device
+                await mockAdapterEvents.zclPayload(createJoinResponsePayload(transactionID, 1, other));
+                // other transaction
+                await mockAdapterEvents.zclPayload(createJoinResponsePayload((transactionID % 0xffffffff) + 1, 1));
+                // other command
+                await mockAdapterEvents.zclPayload(createScanResponsePayload(transactionID));
+                // garbage
+                await mockAdapterEvents.zclPayload({...createJoinResponsePayload(transactionID, 1), data: Buffer.from([0x01, 0x00, 0x13])});
+                await mockAdapterEvents.zclPayload({...createJoinResponsePayload(transactionID, 1), header: undefined});
+                // the actual response
+                await mockAdapterEvents.zclPayload(createJoinResponsePayload(transactionID, 0));
+            });
+
+            expect(await invite()).toBeUndefined();
+            expect(mockLogger.warning).not.toHaveBeenCalled();
+            expectCleanup();
+        });
+
+        it("resolves with a warning when the join request is not answered but the device shows up", async () => {
+            await start();
+            answerScan();
+            answerJoin();
+            answerProbe();
+
+            expect(await invite()).toBeUndefined();
+            expect(mockLogger.warning).toHaveBeenCalledWith(
+                `No response to Touchlink join request of '${target}', it should still join the network`,
+                "zh:controller:touchlink",
+            );
+            expectCleanup();
+            expectJoinedOnce();
+        });
+
+        it("fails when sending the join request fails", async () => {
+            await start();
+            answerScan();
+            mocksendZclFrameInterPANToIeeeAddr.mockRejectedValueOnce(new Error("send failed"));
+
+            expect(await invite()).toStrictEqual(new Error("send failed"));
+            expectCleanup();
+            expect(probes()).toHaveLength(0);
+            // waiter is gone
+            await mockAdapterEvents.zclPayload(createJoinResponsePayload(1, 1));
+            // pending invite is gone
+            await announce(target, 1234);
+            expectNotJoined();
+        });
+
+        it("fails when the network parameters are not available, without taking the lock", async () => {
+            await start();
+            vi.spyOn(controller, "getNetworkParameters").mockRejectedValueOnce(new Error("no parameters"));
+
+            expect(await invite()).toStrictEqual(new Error("no parameters"));
+            expect(mockSetChannelInterPAN).toHaveBeenCalledTimes(0);
+            expect(mockRestoreChannelInterPAN).toHaveBeenCalledTimes(0);
+            controller.touchlink.lock(true);
+            controller.touchlink.lock(false);
+        });
+
+        it("fails when another touchlink operation is in progress", async () => {
+            await start();
+            controller.touchlink.lock(true);
+
+            expect(await invite()).toStrictEqual(new Error("Touchlink operation already in progress"));
+            expect(mockSetChannelInterPAN).toHaveBeenCalledTimes(0);
+        });
+
+        it("releases the lock when restoring the channel fails", async () => {
+            await start();
+            answerScan();
+            answerJoin(0);
+            mockRestoreChannelInterPAN.mockRejectedValueOnce(new Error("restore failed"));
+
+            expect(await invite()).toStrictEqual(new Error("restore failed"));
+            controller.touchlink.lock(true);
+            controller.touchlink.lock(false);
+        });
+
+        describe("confirm", () => {
+            it("only remembers an announce while the radio is on the InterPAN channel, hands it over after the restore", async () => {
+                await start();
+                answerScan();
+                // announce arrives together with the join response, before the channel is restored
+                answerJoin(0, async () => {
+                    expect(mockRestoreChannelInterPAN).toHaveBeenCalledTimes(0);
+                    await announce(target, 4321);
+                });
+                answerProbe();
+                let releaseRestore!: () => void;
+                mockRestoreChannelInterPAN.mockImplementationOnce(
+                    () =>
+                        new Promise<void>((resolve) => {
+                            releaseRestore = resolve;
+                        }),
+                );
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(5000);
+                // restore is still running, nothing was handed over (the interview would fail)
+                expect(mockRestoreChannelInterPAN).toHaveBeenCalledTimes(1);
+                expect(mockAcceptJoiningDeviceHandler).toHaveBeenCalledTimes(0);
+                expect(events.deviceJoined).toHaveLength(0);
+                expect(events.deviceInterview).toHaveLength(0);
+                expect(Device.byIeeeAddr(target)).toBeUndefined();
+
+                releaseRestore();
+                await vi.advanceTimersByTimeAsync(0);
+
+                expect(await outcome).toBeUndefined();
+                expect(mockAcceptJoiningDeviceHandler).toHaveBeenCalledTimes(1);
+                expect(events.deviceJoined).toHaveLength(1);
+                expect(events.deviceInterview[0].status).toStrictEqual("started");
+                expect(Device.byIeeeAddr(target)!.networkAddress).toStrictEqual(4321);
+                // the remembered announce is enough, no probe
+                expect(probes()).toHaveLength(0);
+                expect(mockLogger.info).toHaveBeenCalledWith(
+                    `Invited device '${target}' is on the network with address '4321' (device announce)`,
+                    "zh:controller:touchlink",
+                );
+                expectCleanup();
+            });
+
+            it("does not hand over an announce from before the restore when the restore fails", async () => {
+                await start();
+                answerScan();
+                answerJoin(0, async () => {
+                    await announce(target, 4321);
+                });
+                answerProbe();
+                mockRestoreChannelInterPAN.mockRejectedValueOnce(new Error("restore failed"));
+
+                expect(await invite()).toStrictEqual(new Error("restore failed"));
+                expectNotJoined();
+                expect(probes()).toHaveLength(0);
+                expect(events.deviceInterview).toHaveLength(0);
+                controller.touchlink.lock(true);
+                controller.touchlink.lock(false);
+            });
+
+            it("does not hand over an announce from before the restore when the join was rejected", async () => {
+                await start();
+                answerScan();
+                answerJoin(1, async () => {
+                    await announce(target, 4321);
+                });
+                answerProbe();
+
+                expect(await invite()).toStrictEqual(
+                    new Error(`Touchlink invite of '${target}' failed: device rejected the join request with status '1'`),
+                );
+                expectNotJoined();
+                expect(probes()).toHaveLength(0);
+                expectCleanup();
+            });
+
+            it("registers the device through its announce while probing", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                // the probe never gets an answer
+                handleProbe(() => new Promise(() => {}));
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(100);
+                expect(probes()).toHaveLength(1);
+                expectNotJoined();
+                await announce(target.toUpperCase().replace("0X", "0x"), 1234);
+
+                expect(await outcome).toBeUndefined();
+                expect(mockAcceptJoiningDeviceHandler).toHaveBeenCalledTimes(1);
+                expect(events.deviceJoined).toHaveLength(1);
+                expect(Device.byIeeeAddr(target)!.networkAddress).toStrictEqual(1234);
+                // no new probe
+                expect(probes()).toHaveLength(1);
+                expectCleanup();
+                expect(vi.getTimerCount()).toBe(timerBaseline);
+            });
+
+            it("registers the device through its announce between probes", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                handleProbe(timeout);
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(500);
+                expect(probes()).toHaveLength(1);
+                await announce(target, 1234);
+
+                expect(await outcome).toBeUndefined();
+                expect(probes()).toHaveLength(1);
+                expectCleanup();
+                expect(events.deviceJoined).toHaveLength(1);
+                expect(vi.getTimerCount()).toBe(timerBaseline);
+            });
+
+            it("probes up to 5 times, 2 seconds apart, until the device answers", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                handleProbe((nwkAddress, call) => {
+                    switch (call) {
+                        case 1:
+                            return timeout();
+                        case 2:
+                            return [Zdo.Status.NOT_SUPPORTED, undefined];
+                        case 3:
+                            // not our device
+                            return ieeeResponse(other, nwkAddress);
+                        case 4:
+                            return timeout();
+                        default:
+                            return ieeeResponse(target, nwkAddress);
+                    }
+                });
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(1999);
+                expect(probes()).toHaveLength(1);
+                await vi.advanceTimersByTimeAsync(1);
+                expect(probes()).toHaveLength(2);
+                await vi.advanceTimersByTimeAsync(2000);
+                expect(probes()).toHaveLength(3);
+                await vi.advanceTimersByTimeAsync(2000);
+                expect(probes()).toHaveLength(4);
+                expectNotJoined();
+                await vi.advanceTimersByTimeAsync(2000);
+
+                expect(await outcome).toBeUndefined();
+                expect(probes()).toHaveLength(5);
+                // all to the assigned address
+                for (const probe of probes()) {
+                    expect(probe[1]).toStrictEqual(sentNwkAddr());
+                }
+                expectCleanup();
+                expectJoinedOnce();
+                expect(mockLogger.debug).toHaveBeenCalledWith(
+                    expect.stringContaining(`answered with '${other}', not the invited device`),
+                    "zh:controller:touchlink",
+                );
+                expect(mockLogger.debug).toHaveBeenCalledWith(
+                    expect.stringContaining("Confirm request 2/5 of '0x00000123000000aa' failed: "),
+                    "zh:controller:touchlink",
+                );
+                expect(vi.getTimerCount()).toBe(timerBaseline);
+            });
+
+            it("joins once when the announce arrives before the probe answer", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                handleProbe(async (nwkAddress) => {
+                    await announce(target, nwkAddress);
+
+                    return ieeeResponse(target, nwkAddress);
+                });
+
+                expect(await invite()).toBeUndefined();
+                expectJoinedOnce();
+                expect(probes()).toHaveLength(1);
+            });
+
+            it("joins once when the announce arrives while the join is processed", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                answerProbe();
+                // announce while the controller waits for the passlist handler, the device is not known yet
+                mockAcceptJoiningDeviceHandler.mockImplementationOnce(async () => {
+                    await announce(target, sentNwkAddr());
+
+                    return true;
+                });
+
+                expect(await invite()).toBeUndefined();
+                expectJoinedOnce();
+                expect(mockLogger.debug).toHaveBeenCalledWith(
+                    expect.stringContaining("Device announce is from the device being invited"),
+                    "zh:controller",
+                );
+            });
+
+            it("fails when the device never shows up after accepting the join request", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                // wrong device on the assigned address
+                answerProbe(other);
+
+                expect(await invite()).toStrictEqual(
+                    new Error(`Touchlink invite of '${target}' failed: the device accepted the join request but did not show up in the network`),
+                );
+                expect(probes()).toHaveLength(5);
+                expectCleanup();
+                expectNotJoined();
+                expect(vi.getTimerCount()).toBe(timerBaseline);
+
+                // not invited anymore, the announce is ignored
+                await announce(target, sentNwkAddr());
+                expectNotJoined();
+                expect(mockLogger.debug).toHaveBeenCalledWith(expect.stringContaining("Device announce is from unknown device"), "zh:controller");
+            });
+
+            it("fails when the device never shows up and did not answer the join request", async () => {
+                await start();
+                answerScan();
+                answerJoin();
+                handleProbe(timeout);
+
+                expect(await invite()).toStrictEqual(
+                    new Error(
+                        `Touchlink invite of '${target}' failed: the device did not answer the join request but did not show up in the network`,
+                    ),
+                );
+                expect(probes()).toHaveLength(5);
+                expectCleanup();
+                expectNotJoined();
+                expect(vi.getTimerCount()).toBe(timerBaseline);
+            });
+
+            it("ignores the announce of a device which is not invited", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                handleProbe(() => new Promise(() => {}));
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(100);
+                await announce(other, 1234);
+                await announce(other2, 4321);
+                expectNotJoined();
+                await announce(target, 1234);
+                // the invited device was handed over by its announce, the other ones were ignored
+                expect(await outcome).toBeUndefined();
+                expect(events.deviceJoined).toHaveLength(1);
+                expect(events.deviceJoined[0].device.ieeeAddr).toStrictEqual(target);
+                expect(Device.byIeeeAddr(other)).toBeUndefined();
+                expect(Device.byIeeeAddr(other2)).toBeUndefined();
+                expect(mockLogger.debug).toHaveBeenCalledWith(`Device announce is from unknown device '${other}:1234'`, "zh:controller");
+            });
+
+            it("ignores unknown announces without invite", async () => {
+                await start();
+                await announce(target, 1234);
+                expectNotJoined();
+                expect(mockLogger.debug).toHaveBeenCalledWith(`Device announce is from unknown device '${target}:1234'`, "zh:controller");
+            });
+
+            it("honours the passlist", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                answerProbe();
+                mockAcceptJoiningDeviceHandler.mockResolvedValueOnce(false);
+
+                expect(await invite()).toBeUndefined();
+                expect(mockAcceptJoiningDeviceHandler).toHaveBeenCalledTimes(1);
+                expect(mockAcceptJoiningDeviceHandler).toHaveBeenCalledWith(target);
+                expect(events.deviceJoined).toHaveLength(0);
+                expect(Device.byIeeeAddr(target)).toBeUndefined();
+                // the device is told to leave
+                const leave = mockAdapterSendZdo.mock.calls.filter((c) => c[2] === Zdo.ClusterId.LEAVE_REQUEST);
+                expect(leave).toHaveLength(1);
+                expect(leave[0][0]).toStrictEqual(target);
+                expect(leave[0][1]).toStrictEqual(sentNwkAddr());
+            });
+
+            it("does not fail the invite when processing the joined device fails", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                answerProbe();
+                mockAcceptJoiningDeviceHandler.mockRejectedValueOnce(new Error("handler failed"));
+
+                expect(await invite()).toBeUndefined();
+                expect(mockLogger.error).toHaveBeenCalledWith(
+                    `Failed to process invited device '${target}': Error: handler failed`,
+                    "zh:controller:touchlink",
+                );
+            });
+
+            it("registers an already known device", async () => {
+                await start();
+                await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: target});
+                events.deviceJoined.length = 0;
+                answerScan();
+                answerJoin(0);
+                handleProbe(async (nwkAddress) => ieeeResponse(target, nwkAddress));
+
+                expect(await invite()).toBeUndefined();
+                // not new, but network address is updated
+                expect(events.deviceJoined).toHaveLength(0);
+                expect(Device.byIeeeAddr(target)!.networkAddress).toStrictEqual(sentNwkAddr());
+            });
+
+            it("registers a deleted device", async () => {
+                await start();
+                await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: target});
+                Device.byIeeeAddr(target)!.removeFromDatabase();
+                events.deviceJoined.length = 0;
+                answerScan();
+                answerJoin(0);
+                // deleted devices are unknown to the announce handler
+                handleProbe(() => new Promise(() => {}));
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(100);
+                await announce(target, 1234);
+
+                expect(await outcome).toBeUndefined();
+                expect(events.deviceJoined).toHaveLength(1);
+                expect(Device.byIeeeAddr(target)!.isDeleted).toStrictEqual(false);
+            });
+        });
+
+        describe("stop", () => {
+            const expectAborted = async (outcome: Promise<Error | undefined>) => {
+                expect(await outcome).toStrictEqual(
+                    new Error(`Touchlink invite of '${target}' aborted: stopped before the device showed up in the network`),
+                );
+                expectNotJoined();
+                expect(vi.getTimerCount()).toBe(timerBaseline);
+                // pending invite is gone, an announce does not register the device
+                await announce(target, 1234);
+                expectNotJoined();
+                // lock released
+                controller.touchlink.lock(true);
+                controller.touchlink.lock(false);
+            };
+
+            it("ends the confirm while a probe is in flight", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                let answerLate!: (response: unknown) => void;
+                handleProbe(
+                    () =>
+                        new Promise((resolve) => {
+                            answerLate = resolve;
+                        }),
+                );
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(100);
+                expect(probes()).toHaveLength(1);
+                await controller.touchlink.stop();
+
+                // channel was already restored, no second restore
+                expect(mockRestoreChannelInterPAN).toHaveBeenCalledTimes(1);
+                // a late answer is ignored
+                answerLate(ieeeResponse(target, sentNwkAddr()));
+                await expectAborted(outcome);
+                expect(probes()).toHaveLength(1);
+            });
+
+            it("ends the confirm between probes", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                handleProbe(timeout);
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(500);
+                expect(probes()).toHaveLength(1);
+                await controller.touchlink.stop();
+
+                await expectAborted(outcome);
+                expect(probes()).toHaveLength(1);
+            });
+
+            it("ends the confirm during the last probe", async () => {
+                await start();
+                answerScan();
+                answerJoin(0);
+                handleProbe((_nwkAddress, call) => (call < 5 ? timeout() : new Promise(() => {})));
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(8100);
+                expect(probes()).toHaveLength(5);
+                await controller.touchlink.stop();
+
+                await expectAborted(outcome);
+            });
+
+            it("does not hand over an announce from before the restore when stopped", async () => {
+                await start();
+                answerScan();
+                answerJoin(0, async () => {
+                    await announce(target, 4321);
+                });
+                answerProbe();
+                let releaseRestore!: () => void;
+                mockRestoreChannelInterPAN.mockImplementationOnce(
+                    () =>
+                        new Promise<void>((resolve) => {
+                            releaseRestore = resolve;
+                        }),
+                );
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(100);
+                expect(mockRestoreChannelInterPAN).toHaveBeenCalledTimes(1);
+                await controller.touchlink.stop();
+                releaseRestore();
+                await vi.advanceTimersByTimeAsync(5000);
+
+                await expectAborted(outcome);
+                expect(probes()).toHaveLength(0);
+                expect(events.deviceInterview).toHaveLength(0);
+            });
+
+            it("ends the invite while waiting for the join response", async () => {
+                await start();
+                answerScan();
+                answerJoin();
+                handleProbe(timeout);
+
+                const outcome = startInvite();
+                await vi.advanceTimersByTimeAsync(1000);
+                expect(mocksendZclFrameInterPANToIeeeAddr).toHaveBeenCalledTimes(1);
+                expect(mockRestoreChannelInterPAN).toHaveBeenCalledTimes(0);
+                await controller.touchlink.stop();
+
+                // channel was not restored yet
+                expect(mockRestoreChannelInterPAN).toHaveBeenCalledTimes(1);
+                await vi.advanceTimersByTimeAsync(5000);
+                await expectAborted(outcome);
+                expect(probes()).toHaveLength(0);
+            });
+        });
+    });
+
+    describe("Touchlink crypto", () => {
+        // Expected values were generated independently with `openssl enc -aes-128-ecb -nopad`
+        // using the byte order of Z3sec (IDs big-endian).
+        const transactionID = 0x01020304;
+        const responseID = 0x05060708;
+        const networkKey = Buffer.from("000102030405060708090a0b0c0d0e0f", "hex");
+
+        it("derives the transport key for the development key", () => {
+            const transportKey = getTransportKey(0, transactionID, responseID);
+            expect(transportKey.toString("hex")).toStrictEqual("50684c6901020304434c534e05060708");
+            expect(transportKey.subarray(0, 4).toString("ascii")).toStrictEqual("PhLi");
+            expect(transportKey.subarray(8, 12).toString("ascii")).toStrictEqual("CLSN");
+        });
+
+        it("derives the transport key for the master and certification key", () => {
+            expect(getTransportKey(4, transactionID, responseID).toString("hex")).toStrictEqual("0459b1feed74447d3dfd1ec4e3934cb5");
+            expect(getTransportKey(15, transactionID, responseID).toString("hex")).toStrictEqual("f12db1a611b0100117d037b7ed6b7883");
+        });
+
+        it("rejects an unknown key index", () => {
+            expect(() => getTransportKey(1, transactionID, responseID)).toThrow("Unsupported Touchlink key index '1'");
+        });
+
+        it.each([
+            [0, "c684be7a96e93a3124158a5f15bbd9f1"],
+            [4, "deed871ee7076849336b8aa2cb5041e9"],
+            [15, "8ec14f4572a7e6445ffea085a144cf6c"],
+        ])("encrypts the network key with key index %i", (keyIndex, expected) => {
+            const encrypted = encryptNetworkKey(networkKey, keyIndex, transactionID, responseID);
+            expect(encrypted.toString("hex")).toStrictEqual(expected);
+
+            // round trip
+            const decipher = createDecipheriv("aes-128-ecb", getTransportKey(keyIndex, transactionID, responseID), null);
+            decipher.setAutoPadding(false);
+            expect(Buffer.concat([decipher.update(encrypted), decipher.final()])).toStrictEqual(networkKey);
+        });
+
+        it("handles IDs with the highest bit set", () => {
+            expect(getTransportKey(0, 0xffffffff, 0x80000000).toString("hex")).toStrictEqual("50684c69ffffffff434c534e80000000");
+        });
+
+        it("accepts a network key as number array and checks its length", () => {
+            expect(encryptNetworkKey([...networkKey], 4, transactionID, responseID).toString("hex")).toStrictEqual(
+                "deed871ee7076849336b8aa2cb5041e9",
+            );
+            expect(() => encryptNetworkKey([1, 2, 3], 4, transactionID, responseID)).toThrow("Network key must be 16 bytes long, got 3");
+        });
+
+        it("has the expected keys", () => {
+            expect(TOUCHLINK_MASTER_KEY.toString("hex")).toStrictEqual("9f5595f10257c8a469cbf42bc93fee31");
+            expect(createHash("md5").update(TOUCHLINK_MASTER_KEY).digest("hex")).toStrictEqual("68eba85ac7514d786fce56731e24f9c8");
+            expect(TOUCHLINK_CERTIFICATION_KEY.toString("hex")).toStrictEqual("c0c1c2c3c4c5c6c7c8c9cacbcccdcecf");
+        });
+
+        it.each([
+            [0x0001, 0],
+            [0x0010, 4],
+            [0x8000, 15],
+            [0x8011, 4],
+            [0x8001, 15],
+            [0x0011, 4],
+            [0x7fee, undefined],
+            [0x0000, undefined],
+        ])("selects key index for bitmask 0x%s", (keyBitmask, keyIndex) => {
+            if (keyIndex === undefined) {
+                expect(() => selectKeyIndex(keyBitmask)).toThrow("No supported touchlink key");
+            } else {
+                expect(selectKeyIndex(keyBitmask)).toStrictEqual(keyIndex);
+            }
         });
     });
 

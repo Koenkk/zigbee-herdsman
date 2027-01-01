@@ -244,7 +244,23 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         // Set database save timer to 5 minutes.
         this.databaseSaveTimer = setInterval(() => this.databaseSave(), 300000);
 
-        this.#touchlink = new Touchlink(this.adapter);
+        this.#touchlink = new Touchlink(
+            this.adapter,
+            async () => {
+                const netParams = await this.getNetworkParameters();
+                const networkKey = this.options.network.networkKey;
+                assert(networkKey); // validated in constructor
+
+                return {
+                    networkKey,
+                    panID: netParams.panID,
+                    extendedPanID: netParams.extendedPanID,
+                    channel: netParams.channel,
+                    nwkUpdateID: netParams.nwkUpdateID,
+                };
+            },
+            (payload) => this.onDeviceJoined(payload),
+        );
 
         return startResult;
     }
@@ -712,6 +728,11 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
         const device = Device.byIeeeAddr(payload.eui64);
 
         if (!device) {
+            if (this.#touchlink.onUnknownDeviceAnnounce(payload.eui64, payload.nwkAddress)) {
+                logger.debug(`Device announce is from the device being invited '${payload.eui64}:${payload.nwkAddress}'`, NS);
+                return;
+            }
+
             logger.debug(`Device announce is from unknown device '${payload.eui64}:${payload.nwkAddress}'`, NS);
             return;
         }
@@ -941,6 +962,7 @@ export class Controller extends events.EventEmitter<ControllerEventMap> {
 
         if (payload.clusterID === Zcl.Clusters.touchlink.ID) {
             // This is handled by touchlink
+            this.#touchlink.onZclPayload(payload);
             return;
         }
 
