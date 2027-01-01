@@ -2585,6 +2585,20 @@ describe("Controller", () => {
         };
         expect(events.message[0]).toStrictEqual(expected);
         expect(controller.getDeviceByIeeeAddr("0x129")!.linkquality).toEqual(50);
+
+        await mockAdapterEvents.zclPayload({
+            wasBroadcast: true,
+            address: "0x129",
+            clusterID: frame.cluster.ID,
+            data: frame.toBuffer(),
+            header: frame.header,
+            endpoint: 1,
+            linkquality: 10,
+            groupID: 1,
+        });
+
+        expect(events.message[1].linkquality).toEqual(10);
+        expect(controller.getDeviceByIeeeAddr("0x129")!.linkquality).toEqual(50);
     });
 
     it("Receive raw data", async () => {
