@@ -1439,11 +1439,10 @@ describe("ZCL Buffalo", () => {
         expect(buffalo.getPosition()).toStrictEqual(expected.written.length);
     });
 
-    it("Reads invalid Tuya Data Point Values List as empty array", () => {
-        // incomplete
+    it("Throws when reading an incomplete Tuya Data Point Values List", () => {
         const buffer = Buffer.from([254, 125]);
         const buffalo = new BuffaloZcl(buffer);
-        expect(buffalo.read(Zcl.BuffaloZclDataType.LIST_TUYA_DATAPOINT_VALUES, {})).toStrictEqual([]);
+        expect(() => buffalo.read(Zcl.BuffaloZclDataType.LIST_TUYA_DATAPOINT_VALUES, {})).toThrow("Incomplete Tuya datapoint header");
     });
 
     it("Writes & Reads Mi Boxer Zones List", () => {

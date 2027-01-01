@@ -2736,6 +2736,66 @@ describe("Controller", () => {
             );
         });
 
+        it("Handles a malformed Tuya datapoint report without losing subsequent valid reports", async () => {
+            await controller.start();
+            await mockAdapterEvents.deviceJoined({networkAddress: 129, ieeeAddr: "0x129"});
+
+            const endpoint = controller.getDeviceByIeeeAddr("0x129")!.getEndpoint(1)!;
+            const endpointDefaultResponseSpy = vi.spyOn(endpoint, "defaultResponse");
+
+            // Real-world malformed Moes thermostat report:
+            // a complete DP 16 followed by a truncated datapoint.
+            const malformed = Buffer.from([9, 215, 2, 4, 57, 16, 2, 0, 4, 8, 16, 170, 2, 165, 6, 6, 0, 8, 16, 2, 0, 4, 0, 0]);
+
+            await mockAdapterEvents.zclPayload({
+                wasBroadcast: false,
+                address: 129,
+                clusterID: 0xef00,
+                data: malformed,
+                header: Zcl.Header.fromBuffer(malformed)!,
+                endpoint: 1,
+                linkquality: 50,
+                groupID: 0,
+            });
+
+            expect(events.message.length).toBe(1);
+            expect(events.message[0].type).toBe("raw");
+            expect(events.message[0].data).toStrictEqual(malformed);
+            expect(events.message[0].meta.rawData).toStrictEqual(malformed);
+
+            expect(endpointDefaultResponseSpy).toHaveBeenCalledTimes(1);
+            expect(endpointDefaultResponseSpy).toHaveBeenCalledWith(2, Zcl.Status.INVALID_FIELD, 0xef00, 215, {
+                direction: Zcl.Direction.CLIENT_TO_SERVER,
+            });
+
+            // Subsequent valid thermostat setpoint: 19 degrees Celsius.
+            const valid = Buffer.from([9, 216, 2, 165, 7, 16, 2, 0, 4, 0, 0, 0, 19]);
+
+            await mockAdapterEvents.zclPayload({
+                wasBroadcast: false,
+                address: 129,
+                clusterID: 0xef00,
+                data: valid,
+                header: Zcl.Header.fromBuffer(valid)!,
+                endpoint: 1,
+                linkquality: 50,
+                groupID: 0,
+            });
+
+            expect(events.message.length).toBe(2);
+            expect(events.message[1].type).toBe("commandDataReport");
+            expect(events.message[1].cluster).toBe("manuSpecificTuya");
+            expect(events.message[1].data).toStrictEqual({
+                seq: 1957,
+                dpValues: [{dp: 16, datatype: 2, data: Buffer.from([0, 0, 0, 19])}],
+            });
+
+            expect(endpointDefaultResponseSpy).toHaveBeenCalledTimes(2);
+            expect(endpointDefaultResponseSpy).toHaveBeenNthCalledWith(2, 2, Zcl.Status.SUCCESS, 0xef00, 216, {
+                direction: Zcl.Direction.CLIENT_TO_SERVER,
+            });
+        });
+
         it("Send default response with parsing error status when requested", async () => {
             const header = unknownOnOffCommandHeader(false);
             await controller.start();
