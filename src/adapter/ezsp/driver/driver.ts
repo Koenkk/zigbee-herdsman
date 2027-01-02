@@ -153,6 +153,8 @@ export class Driver extends EventEmitter {
             } catch (stopErr) {
                 logger.debug(`Failed to stop after failed reset ${stopErr}`, NS);
             }
+
+            this.emit("disconnected");
         }
     }
 

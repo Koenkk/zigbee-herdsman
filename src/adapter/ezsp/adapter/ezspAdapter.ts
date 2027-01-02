@@ -38,6 +38,7 @@ export class EZSPAdapter extends Adapter {
         this.driver.on("deviceJoined", this.handleDeviceJoin.bind(this));
         this.driver.on("deviceLeft", this.handleDeviceLeft.bind(this));
         this.driver.on("incomingMessage", this.processMessage.bind(this));
+        this.driver.on("disconnected", () => this.emit("disconnected"));
     }
 
     private processMessage(frame: EmberIncomingMessage): void {
