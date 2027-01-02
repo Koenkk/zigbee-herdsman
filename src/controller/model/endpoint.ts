@@ -627,7 +627,10 @@ export class Endpoint extends ZigbeeEntity {
             }
         }
 
-        // TODO: could be sending empty array payload
+        if (payload.length === 0) {
+            throw new Error(`No known attributes to read in cluster ${cluster.name} (requested: ${attributes.join(", ")})`);
+        }
+
         const resultFrame = await this.zclCommand(cluster, "read", payload, optionsWithDefaults, attributes, true);
 
         return resultFrame
@@ -1010,7 +1013,12 @@ export class Endpoint extends ZigbeeEntity {
             }
         }
 
-        // TODO: could be sending empty array payload
+        if (payload.length === 0) {
+            throw new Error(
+                `No known attributes to read reporting config in cluster ${cluster.name} (requested: ${items.map((i) => i.attribute).join(", ")})`,
+            );
+        }
+
         // don't check status otherwise whole command fails (we want to cherry-pick here)
         const response = await this.zclCommand(cluster, "readReportConfig", payload, optionsWithDefaults, items, false);
 
