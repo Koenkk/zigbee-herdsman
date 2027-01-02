@@ -1,5 +1,14 @@
 # Changelog
 
+## [11.4.4](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.3...v11.4.4) (2027-01-02)
+
+
+### Bug Fixes
+
+* Fail clearly when none of the attributes to read are known ([#2023](https://github.com/Koenkk/zigbee-herdsman/issues/2023)) ([fabff12](https://github.com/Koenkk/zigbee-herdsman/commit/fabff12d96deeba217ddd6cfae9c6389871b374a))
+* **ignore:** bump the minor-patch group with 2 updates ([#2024](https://github.com/Koenkk/zigbee-herdsman/issues/2024)) ([a9a1006](https://github.com/Koenkk/zigbee-herdsman/commit/a9a1006964a8341a3b84e9733abcbcbdef4731fa))
+* ZStack: improve backup speed ([#2021](https://github.com/Koenkk/zigbee-herdsman/issues/2021)) ([b0d1705](https://github.com/Koenkk/zigbee-herdsman/commit/b0d17059965502dd01c80a44d305df49228db07e))
+
 ## [11.4.3](https://github.com/Koenkk/zigbee-herdsman/compare/v11.4.2...v11.4.3) (2026-12-30)
 
 
