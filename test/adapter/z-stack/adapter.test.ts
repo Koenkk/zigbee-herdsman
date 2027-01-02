@@ -1803,6 +1803,34 @@ describe("zstack-adapter", () => {
         });
     });
 
+    it("should create backup with 3.x.0 adapter - read table entries without nvLength once entry length is known", async () => {
+        const backupFile = getTempFile();
+        fs.writeFileSync(backupFile, JSON.stringify(backupMatchingConfig), "utf8");
+        adapter = new ZStackAdapter(networkOptions, transportOptions, backupFile, {concurrent: 3});
+        mockZnpRequestWith(empty3x0AlignedRequestMock);
+        expect(await adapter.start()).toBe("restored");
+        const expectedBackup = await adapter.backup([]);
+
+        // like the real ZNP, throw on non-success nvRead status (e.g. entry past the end of the table)
+        const requestImplementation = mockZnpRequest.getMockImplementation();
+        expect(requestImplementation).toBeDefined();
+        mockZnpRequest.mockImplementation(async (...args) => {
+            const response = await requestImplementation?.(...args);
+            if (args[1] === "nvRead" && response.payload.status !== 0) {
+                throw new Error(`nvRead failed with status '${response.payload.status}'`);
+            }
+            return response;
+        });
+        mockZnpRequest.mockClear();
+
+        expect(await adapter.backup([])).toStrictEqual(expectedBackup);
+        const addressManagerRequests = mockZnpRequest.mock.calls.filter((c) => c[2]?.itemid === NvItemsIds.ZCD_NV_EX_ADDRMGR);
+        // all entries read plus one failed read past the end of the table
+        expect(addressManagerRequests.filter((c) => c[1] === "nvRead").length).toBeGreaterThan(2);
+        // nvLength only for the first entry and the end of the table
+        expect(addressManagerRequests.filter((c) => c[1] === "nvLength").length).toBe(2);
+    });
+
     it("should create backup with 3.x.0 adapter - unaddressed address manager entries as null", async () => {
         const backupFile = getTempFile();
         fs.writeFileSync(backupFile, JSON.stringify(backupMatchingConfig), "utf8");
